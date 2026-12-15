@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<!--
+  Kvittoappen – test.html (testsida för etapp 2, steg 2)
+  VERSION 2.001
+  2.001 – Första versionen: Google-inloggning, enhetsnyckel och uppladdning av ett kvitto mot webbappen.
+-->
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kvittoappen – test</title>
+  <script src="https://accounts.google.com/gsi/client" async></script>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; max-width: 560px; margin: 24px auto; padding: 0 16px; color: #222; }
+    h1 { font-size: 20px; }
+    section { border: 1px solid #ddd; border-radius: 8px; padding: 14px; margin: 14px 0; }
+    label { display: block; font-weight: bold; margin-bottom: 6px; }
+    input[type=text] { width: 100%; box-sizing: border-box; padding: 6px; }
+    button { padding: 8px 14px; margin-top: 8px; cursor: pointer; }
+    pre { background: #f5f5f5; padding: 10px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+    .ok { color: #188038; } .fel { color: #c5221f; }
+  </style>
+</head>
+<body>
+  <h1>Kvittoappen – testsida 2.001</h1>
+
+  <section>
+    <label for="url">1. Webbappens adress (slutar på /exec)</label>
+    <input id="url" type="text" placeholder="https://script.google.com/macros/s/…/exec">
+    <button id="testaUrl">Testa adressen</button>
+  </section>
+
+  <section>
+    <label>2. Logga in</label>
+    <div id="googleKnapp"></div>
+    <div id="inloggad"></div>
+    <button id="kontroll">Kontrollera nyckeln</button>
+    <button id="loggaUt">Glöm nyckeln</button>
+  </section>
+
+  <section>
+    <label for="fil">3. Ladda upp ett kvitto</label>
+    <input id="fil" type="file" accept="image/*,application/pdf">
+  </section>
+
+  <pre id="logg">Väntar…</pre>
+
+  <script>
+    const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
+    const $ = id => document.getElementById(id);
+    const lagra = {
+      get: k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
+      set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* ignoreras */ } },
+      del: k => { try { localStorage.removeItem(k); } catch (e) { /* ignoreras */ } }
+    };
+
+    function skriv(text, klass) {
+      const el = $('logg');
+      el.className = klass || '';
+      el.textContent = typeof text === 'string' ? text : JSON.stringify(text, null, 2);
+    }
+
+    async function anropa(body) {
+      const url = $('url').value.trim();
+      if (!url) throw new Error('Fyll i webbappens adress först.');
+      // Ingen Content-Type anges, så webbläsaren skickar text/plain och slipper en extra förfrågan (CORS).
+      const r = await fetch(url, { method: 'POST', body: JSON.stringify(body) });
+      return r.json();
+    }
+
+    function visaInloggad() {
+      const g = lagra.get('giltigTill');
+      $('inloggad').textContent = lagra.get('nyckel')
+        ? 'Inloggad som ' + lagra.get('epost') + '. Nyckeln gäller till ' + new Date(Number(g)).toLocaleDateString('sv-SE') + '.'
+        : 'Inte inloggad.';
+    }
+
+    $('url').value = lagra.get('url');
+    $('url').addEventListener('change', () => lagra.set('url', $('url').value.trim()));
+    visaInloggad();
+
+    $('testaUrl').onclick = async () => {
+      try {
+        const r = await fetch($('url').value.trim());
+        skriv(await r.json(), 'ok');
+      } catch (e) { skriv('Fel: ' + e.message, 'fel'); }
+    };
+
+    window.onload = () => {
+      google.accounts.id.initialize({ client_id: KLIENT_ID, callback: async svar => {
+        skriv('Loggar in…');
+        try {
+          const r = await anropa({ action: 'login', idToken: svar.credential });
+          if (!r.ok) throw new Error(r.fel);
+          lagra.set('nyckel', r.nyckel); lagra.set('giltigTill', r.giltigTill); lagra.set('epost', r.epost);
+          visaInloggad();
+          skriv(Object.assign({}, r, { nyckel: '(sparad)' }), 'ok');
+        } catch (e) { skriv('Fel: ' + e.message, 'fel'); }
+      } });
+      google.accounts.id.renderButton($('googleKnapp'), { theme: 'outline', size: 'large', text: 'signin_with', locale: 'sv' });
+    };
+
+    $('kontroll').onclick = async () => {
+      try { skriv(await anropa({ action: 'kontroll', nyckel: lagra.get('nyckel') }), 'ok'); }
+      catch (e) { skriv('Fel: ' + e.message, 'fel'); }
+    };
+
+    $('loggaUt').onclick = () => {
+      ['nyckel', 'giltigTill', 'epost'].forEach(lagra.del);
+      visaInloggad();
+      skriv('Nyckeln är borttagen från den här webbläsaren.');
+    };
+
+    $('fil').onchange = async () => {
+      const f = $('fil').files[0];
+      if (!f) return;
+      try {
+        skriv('Läser in ' + f.name + '…');
+        const fil = await forbered(f);
+        skriv('Claude tolkar ' + f.name + '…');
+        const r = await anropa({ action: 'kvitto', nyckel: lagra.get('nyckel'), fil: fil });
+        skriv(r, r.ok ? 'ok' : 'fel');
+      } catch (e) { skriv('Fel: ' + e.message, 'fel'); }
+      $('fil').value = '';
+    };
+
+    async function forbered(f) {
+      if (f.type === 'application/pdf') return { namn: f.name, mimeType: f.type, data: await base64(f) };
+      const bild = await createImageBitmap(f);
+      const skala = Math.min(1, 2000 / Math.max(bild.width, bild.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bild.width * skala); c.height = Math.round(bild.height * skala);
+      c.getContext('2d').drawImage(bild, 0, 0, c.width, c.height);
+      return { namn: f.name, mimeType: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.85).split(',')[1] };
+    }
+
+    function base64(f) {
+      return new Promise((ok, fel) => {
+        const r = new FileReader();
+        r.onload = () => ok(r.result.split(',')[1]);
+        r.onerror = fel;
+        r.readAsDataURL(f);
+      });
+    }
+  </script>
+</body>
+</html>
