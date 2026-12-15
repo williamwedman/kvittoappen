@@ -1,6 +1,8 @@
 /*
   Kvittoappen – app.js (telefonappen)
-  VERSION 2.005
+  VERSION 2.006
+  2.006 – Varje kamerafoto sparas också i Hämtade filer på telefonen ("Kvitto ÅÅÅÅ-MM-DD HH.MM.SS.jpg"),
+          i samma ögonblick som bilden tas. Avvisade kvitton visas i rött med ver.nr och orsak.
   2.005 – Rättar felet bakom svart kamera vid kallstart: appen startade kameran innan
           variablerna i koden hunnit skapas, vilket gav ett tyst fel.
         – Kameran startar pålitligt även vid kallstart: väntar tills appen syns, kontrollerar
@@ -13,7 +15,7 @@
   2.003 – Första versionen: inloggning med Google och enhetsnyckel, fota eller välj kvitto,
           kö för flera filer, lista över de senaste uppladdningarna.
 */
-const VERSION = '2.005';
+const VERSION = '2.006';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000; // längsta sida i pixlar på bilden som skickas
@@ -222,12 +224,32 @@ $('slutare').onclick = async () => {
       kalla = await createImageBitmap(v);
     }
     const data = skalaTillJpeg(kalla);
-    const namn = 'Foto ' + new Date().toLocaleString('sv-SE').replace(/:/g, '.') + '.jpg';
+    const namn = 'Kvitto ' + tidsstampel() + '.jpg';
+    sparaLokalt(namn, data);
     koa({ namn: namn, mimeType: 'image/jpeg', data: data });
   } catch (e) {
     visaStatus('Bilden kunde inte tas: ' + e.message, 'fel');
   }
 };
+
+// Sparar en kopia i telefonens Hämtade filer innan bilden skickas.
+function sparaLokalt(namn, base64data) {
+  try {
+    const a = document.createElement('a');
+    a.href = 'data:image/jpeg;base64,' + base64data;
+    a.download = namn;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } catch (e) { /* kopian är en reserv – uppladdningen fortsätter ändå */ }
+}
+
+function tidsstampel() {
+  const d = new Date();
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' '
+    + p(d.getHours()) + '.' + p(d.getMinutes()) + '.' + p(d.getSeconds());
+}
 
 function skalaTillJpeg(bild) {
   const skala = Math.min(1, MAX_SIDA / Math.max(bild.width, bild.height));
@@ -299,10 +321,15 @@ async function skicka(fil, post, projekt, betalsatt) {
       if (String(r.fel).startsWith('INLOGGNING')) loggaUt(r.fel.replace('INLOGGNING: ', ''));
       throw new Error(r.fel);
     }
+    iKo--;
+    if (r.avvisad) {
+      uppdateraPost(post, { rad1: r.vernr + '  Avvisad – fyll i manuellt', rad2: r.orsak, klass: 'fel' });
+      visaStatus(iKo ? 'Skickar ' + iKo + '…' : '⚠ ' + r.vernr + ' avvisad – fyll i manuellt', iKo ? '' : 'fel');
+      return;
+    }
     const rad2 = belopp(r.brutto) + ' ' + r.valuta + (r.att_kontrollera ? ' – kontrollera: ' + r.att_kontrollera : '');
     const klass = r.att_kontrollera ? 'varn' : 'ok';
     uppdateraPost(post, { rad1: r.vernr + '  ' + r.saljare, rad2: rad2, klass: klass });
-    iKo--;
     visaStatus(iKo ? 'Skickar ' + iKo + '…' : '✓ ' + r.saljare + ' ' + belopp(r.brutto) + ' ' + r.valuta, iKo ? '' : klass);
   } catch (e) {
     iKo--;
