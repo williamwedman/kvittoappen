@@ -1,6 +1,11 @@
 /*
   Kvittoappen – app.js (telefonappen)
-  VERSION 2.004
+  VERSION 2.005
+  2.005 – Rättar felet bakom svart kamera vid kallstart: appen startade kameran innan
+          variablerna i koden hunnit skapas, vilket gav ett tyst fel.
+        – Kameran startar pålitligt även vid kallstart: väntar tills appen syns, kontrollerar
+          att bilden kommer och startar om automatiskt vid behov. Kameran stängs alltid när
+          appen göms. Knappen "Starta kameran" visas bara om flera försök misslyckats.
   2.004 – Kameran inne i appen med egen slutarknapp. Appen startar i kameraläge.
           Bilden tas i full upplösning (ImageCapture) när telefonen stöder det.
           Ficklampa, statusrad, kameran stängs av när appen inte syns.
@@ -8,7 +13,7 @@
   2.003 – Första versionen: inloggning med Google och enhetsnyckel, fota eller välj kvitto,
           kö för flera filer, lista över de senaste uppladdningarna.
 */
-const VERSION = '2.004';
+const VERSION = '2.005';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000; // längsta sida i pixlar på bilden som skickas
@@ -19,18 +24,6 @@ const lagra = {
   set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* ignoreras */ } },
   del: k => { try { localStorage.removeItem(k); } catch (e) { /* ignoreras */ } }
 };
-
-// ---------- Start ----------
-
-document.querySelectorAll('.versionText').forEach(el => { el.textContent = 'v' + VERSION; });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-
-if (harGiltigNyckel()) {
-  visaKamera();
-  kontrolleraNyckel();
-} else {
-  visaInloggning();
-}
 
 // ---------- Vyer ----------
 
@@ -103,46 +96,106 @@ function loggaUt(meddelande) {
 $('loggaUt').onclick = () => loggaUt('Du är utloggad från den här telefonen.');
 
 // ---------- Kamera ----------
+// Kameran startas bara när appen syns. Efter start kontrolleras att bilden faktiskt kommer;
+// annars startas kameran om automatiskt (upp till 4 försök) innan knappen "Starta kameran" visas.
 
 let strom = null;
 let fotograf = null;
 let lampaPa = false;
+let startpagar = false;
+let forsok = 0;
+let vakt = null;
+
+function kameravySyns() {
+  return !document.hidden && !$('kameravy').classList.contains('dold');
+}
+
+function kameraFrisk() {
+  const spar = strom && strom.getVideoTracks()[0];
+  return !!spar && spar.readyState === 'live' && !spar.muted && $('video').videoWidth > 0;
+}
 
 async function startaKamera() {
-  if (strom) return;
+  if (!kameravySyns() || startpagar || kameraFrisk()) return;
+  startpagar = true;
+  stoppaKamera();
   $('kamerafel').classList.add('dold');
   try {
-    strom = await navigator.mediaDevices.getUserMedia({
+    const nyStrom = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }
     });
-    $('video').srcObject = strom;
+    if (!kameravySyns()) {               // appen hann gömmas medan kameran startade
+      nyStrom.getTracks().forEach(t => t.stop());
+      return;
+    }
+    strom = nyStrom;
     const spar = strom.getVideoTracks()[0];
+    spar.addEventListener('ended', () => { if (kameravySyns()) startaOm(); });
+    $('video').srcObject = strom;
+    try { await $('video').play(); } catch (e) { /* kontrolleras av vakten */ }
     fotograf = ('ImageCapture' in window) ? new ImageCapture(spar) : null;
     const kap = spar.getCapabilities ? spar.getCapabilities() : {};
     $('lampa').classList.toggle('dold', !kap.torch);
     lampaPa = false;
     $('lampa').classList.remove('pa');
     if (!$('status').dataset.lasta) visaStatus('Rikta kameran mot kvittot', '');
+    kontrolleraBild();
   } catch (e) {
     strom = null;
-    $('kamerafelText').textContent = e && e.name === 'NotAllowedError'
-      ? 'Appen har inte tillåtelse att använda kameran. Tillåt kameran i telefonens inställningar för appen, eller använd knappen nedan.'
-      : 'Kameran kunde inte startas (' + (e && e.message ? e.message : e) + ').';
-    $('kamerafel').classList.remove('dold');
+    if (e && e.name === 'NotAllowedError') {
+      visaKamerafel('Appen har inte tillåtelse att använda kameran. Tillåt kameran för appen i telefonens inställningar.');
+    } else {
+      startaOm('Kameran kunde inte startas (' + (e && e.message ? e.message : e) + ').');
+    }
+  } finally {
+    startpagar = false;
   }
 }
 
+function kontrolleraBild() {
+  clearTimeout(vakt);
+  vakt = setTimeout(() => {
+    if (!kameravySyns()) return;
+    if (kameraFrisk()) { forsok = 0; return; }
+    startaOm('Kameran gav ingen bild.');
+  }, 1500);
+}
+
+function startaOm(orsak) {
+  stoppaKamera();
+  forsok++;
+  if (forsok > 4) {
+    forsok = 0;
+    visaKamerafel((orsak || 'Kameran startade inte.') + ' Tryck på knappen för att försöka igen.');
+    return;
+  }
+  setTimeout(startaKamera, 400 * forsok);
+}
+
+function visaKamerafel(text) {
+  $('kamerafelText').textContent = text;
+  $('kamerafel').classList.remove('dold');
+}
+
 function stoppaKamera() {
+  clearTimeout(vakt);
   if (strom) strom.getTracks().forEach(t => t.stop());
   strom = null;
   fotograf = null;
+  $('video').srcObject = null;
 }
 
+$('startaKamera').onclick = () => { forsok = 0; startaKamera(); };
+
+// Stäng kameran när appen göms, starta den när den syns igen.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) stoppaKamera();
-  else if (!$('kameravy').classList.contains('dold')) startaKamera();
+  else { forsok = 0; startaKamera(); }
 });
+window.addEventListener('pagehide', stoppaKamera);
+window.addEventListener('pageshow', () => { forsok = 0; startaKamera(); });
+window.addEventListener('focus', () => startaKamera());
 
 $('lampa').onclick = async () => {
   if (!strom) return;
@@ -311,4 +364,17 @@ function ritaLista() {
     el.append(r1, r2);
     $('lista').append(el);
   });
+}
+
+// ---------- Start ----------
+// Ligger sist i filen så att alla variabler hunnit skapas innan appen startar.
+
+document.querySelectorAll('.versionText').forEach(el => { el.textContent = 'v' + VERSION; });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+if (harGiltigNyckel()) {
+  visaKamera();
+  kontrolleraNyckel();
+} else {
+  visaInloggning();
 }
