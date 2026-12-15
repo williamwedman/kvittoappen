@@ -1,12 +1,17 @@
 /*
   Kvittoappen – app.js (telefonappen)
-  VERSION 2.003
+  VERSION 2.004
+  2.004 – Kameran inne i appen med egen slutarknapp. Appen startar i kameraläge.
+          Bilden tas i full upplösning (ImageCapture) när telefonen stöder det.
+          Ficklampa, statusrad, kameran stängs av när appen inte syns.
+          Reserv: telefonens vanliga kamera om kameran inte kan startas.
   2.003 – Första versionen: inloggning med Google och enhetsnyckel, fota eller välj kvitto,
           kö för flera filer, lista över de senaste uppladdningarna.
 */
-const VERSION = '2.003';
+const VERSION = '2.004';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
+const MAX_SIDA = 2000; // längsta sida i pixlar på bilden som skickas
 
 const $ = id => document.getElementById(id);
 const lagra = {
@@ -17,15 +22,38 @@ const lagra = {
 
 // ---------- Start ----------
 
-$('versionText').textContent = 'v' + VERSION;
+document.querySelectorAll('.versionText').forEach(el => { el.textContent = 'v' + VERSION; });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 if (harGiltigNyckel()) {
-  visaApp();
+  visaKamera();
   kontrolleraNyckel();
 } else {
   visaInloggning();
 }
+
+// ---------- Vyer ----------
+
+function visaVy(id) {
+  ['inloggningsvy', 'kameravy', 'listvy'].forEach(v => $(v).classList.toggle('dold', v !== id));
+}
+
+function visaKamera() {
+  visaVy('kameravy');
+  startaKamera();
+}
+
+function visaLista() {
+  stoppaKamera();
+  visaVy('listvy');
+  $('inloggadSom').textContent = 'Inloggad som ' + lagra.get('epost') + ' till '
+    + new Date(Number(lagra.get('giltigTill'))).toLocaleDateString('sv-SE');
+  ritaLista();
+}
+
+$('tillLista').onclick = visaLista;
+$('tillKamera').onclick = visaKamera;
+$('status').onclick = visaLista;
 
 // ---------- Inloggning ----------
 
@@ -34,9 +62,8 @@ function harGiltigNyckel() {
 }
 
 function visaInloggning(meddelande) {
-  $('app').classList.add('dold');
-  $('sidfot').classList.add('dold');
-  $('inloggning').classList.remove('dold');
+  stoppaKamera();
+  visaVy('inloggningsvy');
   $('inloggningsfel').textContent = meddelande || '';
   startaGoogle();
 }
@@ -56,7 +83,7 @@ async function inloggad(googleSvar) {
     lagra.set('nyckel', r.nyckel);
     lagra.set('giltigTill', r.giltigTill);
     lagra.set('epost', r.epost);
-    visaApp();
+    visaKamera();
   } catch (e) {
     $('inloggningsfel').textContent = 'Inloggningen misslyckades: ' + e.message;
   }
@@ -75,58 +102,107 @@ function loggaUt(meddelande) {
 }
 $('loggaUt').onclick = () => loggaUt('Du är utloggad från den här telefonen.');
 
-function visaApp() {
-  $('inloggning').classList.add('dold');
-  $('app').classList.remove('dold');
-  $('sidfot').classList.remove('dold');
-  $('inloggadSom').textContent = 'Inloggad som ' + lagra.get('epost') + ' till '
-    + new Date(Number(lagra.get('giltigTill'))).toLocaleDateString('sv-SE');
-  ritaLista();
-}
+// ---------- Kamera ----------
 
-// ---------- Uppladdning ----------
+let strom = null;
+let fotograf = null;
+let lampaPa = false;
 
-let ko = Promise.resolve();
-
-$('kamera').onchange = e => { hantera(e.target.files); e.target.value = ''; };
-$('galleri').onchange = e => { hantera(e.target.files); e.target.value = ''; };
-
-function hantera(filer) {
-  const projekt = $('projekt').value.trim();
-  const betalsatt = $('betalsatt').value;
-  $('projekt').value = '';
-  $('betalsatt').value = '';
-  Array.from(filer).forEach(f => {
-    const post = laggTillPost({ rad1: f.name, rad2: 'Väntar…', klass: '' });
-    ko = ko.then(() => skicka(f, post, projekt, betalsatt));
-  });
-}
-
-async function skicka(f, post, projekt, betalsatt) {
+async function startaKamera() {
+  if (strom) return;
+  $('kamerafel').classList.add('dold');
   try {
-    uppdateraPost(post, { rad2: 'Förbereder bilden…' });
-    const fil = await forbered(f);
-    uppdateraPost(post, { rad2: 'Claude läser kvittot…' });
-    const r = await anropa({ action: 'kvitto', nyckel: lagra.get('nyckel'), fil: fil, projekt: projekt, betalsatt: betalsatt });
-    if (!r.ok) {
-      if (String(r.fel).startsWith('INLOGGNING')) { loggaUt(r.fel.replace('INLOGGNING: ', '')); }
-      throw new Error(r.fel);
-    }
-    uppdateraPost(post, {
-      rad1: r.vernr + '  ' + r.saljare,
-      rad2: belopp(r.brutto) + ' ' + r.valuta + (r.att_kontrollera ? ' – kontrollera: ' + r.att_kontrollera : ''),
-      klass: r.att_kontrollera ? 'varn' : 'ok'
+    strom = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }
     });
+    $('video').srcObject = strom;
+    const spar = strom.getVideoTracks()[0];
+    fotograf = ('ImageCapture' in window) ? new ImageCapture(spar) : null;
+    const kap = spar.getCapabilities ? spar.getCapabilities() : {};
+    $('lampa').classList.toggle('dold', !kap.torch);
+    lampaPa = false;
+    $('lampa').classList.remove('pa');
+    if (!$('status').dataset.lasta) visaStatus('Rikta kameran mot kvittot', '');
   } catch (e) {
-    uppdateraPost(post, { rad2: 'Fel: ' + e.message, klass: 'fel' });
+    strom = null;
+    $('kamerafelText').textContent = e && e.name === 'NotAllowedError'
+      ? 'Appen har inte tillåtelse att använda kameran. Tillåt kameran i telefonens inställningar för appen, eller använd knappen nedan.'
+      : 'Kameran kunde inte startas (' + (e && e.message ? e.message : e) + ').';
+    $('kamerafel').classList.remove('dold');
   }
 }
 
-async function anropa(body) {
-  // Ingen Content-Type anges, så webbläsaren skickar text/plain och slipper en extra förfrågan (CORS).
-  const r = await fetch(SKRIPT_URL, { method: 'POST', body: JSON.stringify(body) });
-  return r.json();
+function stoppaKamera() {
+  if (strom) strom.getTracks().forEach(t => t.stop());
+  strom = null;
+  fotograf = null;
 }
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stoppaKamera();
+  else if (!$('kameravy').classList.contains('dold')) startaKamera();
+});
+
+$('lampa').onclick = async () => {
+  if (!strom) return;
+  try {
+    lampaPa = !lampaPa;
+    await strom.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: lampaPa }] });
+    $('lampa').classList.toggle('pa', lampaPa);
+  } catch (e) { lampaPa = false; }
+};
+
+$('slutare').onclick = async () => {
+  if (!strom) return;
+  $('blixt').style.transition = 'none';
+  $('blixt').style.opacity = '0.8';
+  requestAnimationFrame(() => { $('blixt').style.transition = 'opacity .25s'; $('blixt').style.opacity = '0'; });
+  if (navigator.vibrate) navigator.vibrate(30);
+  try {
+    let kalla;
+    try {
+      kalla = fotograf ? await createImageBitmap(await fotograf.takePhoto()) : null;
+    } catch (e) { kalla = null; }
+    if (!kalla) {
+      const v = $('video');
+      kalla = await createImageBitmap(v);
+    }
+    const data = skalaTillJpeg(kalla);
+    const namn = 'Foto ' + new Date().toLocaleString('sv-SE').replace(/:/g, '.') + '.jpg';
+    koa({ namn: namn, mimeType: 'image/jpeg', data: data });
+  } catch (e) {
+    visaStatus('Bilden kunde inte tas: ' + e.message, 'fel');
+  }
+};
+
+function skalaTillJpeg(bild) {
+  const skala = Math.min(1, MAX_SIDA / Math.max(bild.width, bild.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bild.width * skala);
+  c.height = Math.round(bild.height * skala);
+  c.getContext('2d').drawImage(bild, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.85).split(',')[1];
+}
+
+function visaStatus(text, klass) {
+  $('status').textContent = text;
+  $('status').className = klass || '';
+  if (klass) $('status').dataset.lasta = '1';
+}
+
+// ---------- Filer från galleriet eller reservkameran ----------
+
+['galleri', 'galleri2', 'reservKamera'].forEach(id => {
+  $(id).onchange = async e => {
+    const filer = Array.from(e.target.files);
+    e.target.value = '';
+    for (const f of filer) {
+      try { koa(await forbered(f)); }
+      catch (err) { laggTillPost({ rad1: f.name, rad2: 'Fel: ' + err.message, klass: 'fel' }); ritaLista(); }
+    }
+  };
+});
 
 async function forbered(f) {
   if (f.type === 'application/pdf') {
@@ -134,13 +210,7 @@ async function forbered(f) {
     return { namn: f.name, mimeType: f.type, data: await base64(f) };
   }
   if (!f.type.startsWith('image/')) throw new Error('bara bilder och pdf stöds');
-  const bild = await createImageBitmap(f);
-  const skala = Math.min(1, 2000 / Math.max(bild.width, bild.height));
-  const c = document.createElement('canvas');
-  c.width = Math.round(bild.width * skala);
-  c.height = Math.round(bild.height * skala);
-  c.getContext('2d').drawImage(bild, 0, 0, c.width, c.height);
-  return { namn: f.name, mimeType: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.85).split(',')[1] };
+  return { namn: f.name, mimeType: 'image/jpeg', data: skalaTillJpeg(await createImageBitmap(f)) };
 }
 
 function base64(f) {
@@ -150,6 +220,48 @@ function base64(f) {
     r.onerror = fel;
     r.readAsDataURL(f);
   });
+}
+
+// ---------- Kö och uppladdning ----------
+
+let ko = Promise.resolve();
+let iKo = 0;
+
+function koa(fil) {
+  const projekt = $('projekt').value.trim();
+  const betalsatt = $('betalsatt').value;
+  $('projekt').value = '';
+  $('betalsatt').value = '';
+  const post = laggTillPost({ rad1: fil.namn, rad2: 'Väntar…', klass: '' });
+  iKo++;
+  visaStatus('Skickar ' + iKo + '…', '');
+  ko = ko.then(() => skicka(fil, post, projekt, betalsatt));
+}
+
+async function skicka(fil, post, projekt, betalsatt) {
+  try {
+    uppdateraPost(post, { rad2: 'Claude läser kvittot…' });
+    const r = await anropa({ action: 'kvitto', nyckel: lagra.get('nyckel'), fil: fil, projekt: projekt, betalsatt: betalsatt });
+    if (!r.ok) {
+      if (String(r.fel).startsWith('INLOGGNING')) loggaUt(r.fel.replace('INLOGGNING: ', ''));
+      throw new Error(r.fel);
+    }
+    const rad2 = belopp(r.brutto) + ' ' + r.valuta + (r.att_kontrollera ? ' – kontrollera: ' + r.att_kontrollera : '');
+    const klass = r.att_kontrollera ? 'varn' : 'ok';
+    uppdateraPost(post, { rad1: r.vernr + '  ' + r.saljare, rad2: rad2, klass: klass });
+    iKo--;
+    visaStatus(iKo ? 'Skickar ' + iKo + '…' : '✓ ' + r.saljare + ' ' + belopp(r.brutto) + ' ' + r.valuta, iKo ? '' : klass);
+  } catch (e) {
+    iKo--;
+    uppdateraPost(post, { rad2: 'Fel: ' + e.message, klass: 'fel' });
+    visaStatus('✗ ' + e.message, 'fel');
+  }
+}
+
+async function anropa(body) {
+  // Ingen Content-Type anges, så webbläsaren skickar text/plain och slipper en extra förfrågan (CORS).
+  const r = await fetch(SKRIPT_URL, { method: 'POST', body: JSON.stringify(body) });
+  return r.json();
 }
 
 function belopp(n) {
@@ -172,7 +284,7 @@ function laggTillPost(post) {
   const lista = hamtaLista();
   lista.unshift(post);
   sparaLista(lista);
-  ritaLista();
+  if (!$('listvy').classList.contains('dold')) ritaLista();
   return post.id;
 }
 
@@ -181,7 +293,7 @@ function uppdateraPost(id, andringar) {
   const p = lista.find(x => x.id === id);
   if (p) Object.assign(p, andringar);
   sparaLista(lista);
-  ritaLista();
+  if (!$('listvy').classList.contains('dold')) ritaLista();
 }
 
 function ritaLista() {

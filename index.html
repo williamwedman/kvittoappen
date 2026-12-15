@@ -1,9 +1,12 @@
 <!DOCTYPE html>
 <!--
   Kvittoappen – index.html (telefonappen)
-  VERSION 2.003
+  VERSION 2.004
+  2.004 – Kameran inne i appen: appen startar i kameraläge med egen slutarknapp (inget ✓-steg).
+          Ficklampa om telefonen stöder det. Statusrad överst. Listan, projekt och utloggning
+          ligger under knappen "Lista".
   2.003 – Första versionen: installerbar app, Google-inloggning, fota eller välj kvitto,
-          lista över senaste uppladdningar. Kameran inne i appen kommer i 2.004.
+          lista över senaste uppladdningar.
 -->
 <html lang="sv">
 <head>
@@ -15,22 +18,46 @@
   <link rel="icon" href="ikon-192.png">
   <script src="https://accounts.google.com/gsi/client" async></script>
   <style>
-    :root { --gron: #1c5c54; --ljus: #e8f1ef; --fel: #c5221f; --varn: #b06000; --ok: #188038; }
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, Roboto, Arial, sans-serif; color: #1d1d1d; background: #fafafa; }
-    header { background: var(--gron); color: #fff; padding: 16px 18px; padding-top: calc(16px + env(safe-area-inset-top)); }
+    :root { --gron: #1c5c54; --fel: #c5221f; --varn: #b06000; --ok: #188038; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; height: 100%; }
+    body { font-family: system-ui, -apple-system, Roboto, Arial, sans-serif; color: #1d1d1d; background: #fafafa; }
+    .dold { display: none !important; }
+
+    /* ---------- Kameravy ---------- */
+    #kameravy { position: fixed; inset: 0; background: #000; overflow: hidden; }
+    #video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    #blixt { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .25s; }
+    #status { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+              max-width: 88%; padding: 9px 16px; border-radius: 20px; background: rgba(0,0,0,.6); color: #fff;
+              font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #status.ok { background: rgba(24,128,56,.9); } #status.varn { background: rgba(176,96,0,.92); } #status.fel { background: rgba(197,34,31,.92); }
+    #kontroller { position: absolute; left: 0; right: 0; bottom: 0; padding: 20px 26px calc(28px + env(safe-area-inset-bottom));
+                  display: flex; align-items: center; justify-content: space-between;
+                  background: linear-gradient(transparent, rgba(0,0,0,.55)); }
+    #slutare { width: 84px; height: 84px; border-radius: 50%; border: 5px solid #fff; background: rgba(255,255,255,.25); padding: 0; }
+    #slutare:active { background: rgba(255,255,255,.7); }
+    .rundknapp { width: 56px; height: 56px; border-radius: 50%; border: 0; background: rgba(255,255,255,.18); color: #fff;
+                 font-size: 13px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+    .rundknapp span { font-size: 22px; line-height: 1; }
+    #lampa { position: absolute; top: calc(14px + env(safe-area-inset-top)); right: 14px; width: 44px; height: 44px; font-size: 20px; }
+    #lampa.pa { background: #ffd54f; color: #000; }
+    #kamerafel { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center;
+                 color: #fff; padding: 30px; text-align: center; gap: 14px; }
+
+    /* ---------- Listvy och inloggning ---------- */
+    header { background: var(--gron); color: #fff; padding: 16px 18px; padding-top: calc(16px + env(safe-area-inset-top));
+             display: flex; align-items: center; justify-content: space-between; }
     header h1 { margin: 0; font-size: 20px; }
     header small { opacity: .75; }
+    header button { background: rgba(255,255,255,.15); color: #fff; border: 0; border-radius: 18px; padding: 8px 14px; font-size: 15px; }
     main { padding: 18px; max-width: 520px; margin: 0 auto; }
-    .dold { display: none !important; }
-    .stor { display: block; width: 100%; padding: 22px; font-size: 20px; font-weight: 600; border: 0; border-radius: 14px;
-            background: var(--gron); color: #fff; text-align: center; cursor: pointer; }
     .sekundar { display: block; width: 100%; margin-top: 12px; padding: 14px; font-size: 16px; border: 2px solid var(--gron);
                 border-radius: 12px; background: #fff; color: var(--gron); text-align: center; cursor: pointer; }
     input[type=file] { display: none; }
-    details { margin-top: 16px; background: #fff; border-radius: 10px; padding: 10px 14px; border: 1px solid #e0e0e0; }
-    summary { cursor: pointer; color: #555; }
-    label { display: block; margin-top: 10px; font-size: 14px; color: #555; }
+    .ruta { margin-top: 16px; background: #fff; border-radius: 10px; padding: 10px 14px 14px; border: 1px solid #e0e0e0; }
+    .ruta p { margin: 4px 0 0; font-size: 13px; color: #777; }
+    label.falt { display: block; margin-top: 10px; font-size: 14px; color: #555; }
     input[type=text], select { width: 100%; padding: 10px; font-size: 16px; border: 1px solid #ccc; border-radius: 8px; margin-top: 4px; }
     h2 { font-size: 15px; color: #555; margin: 26px 0 8px; }
     .post { background: #fff; border-radius: 10px; padding: 12px 14px; margin-bottom: 8px; border-left: 5px solid #ccc; }
@@ -39,52 +66,72 @@
     .post.varn .rad2 { color: var(--varn); } .post.fel .rad2 { color: var(--fel); }
     footer { font-size: 13px; color: #777; text-align: center; padding: 24px 18px 40px; }
     footer button { background: none; border: 0; color: var(--gron); text-decoration: underline; font-size: 13px; cursor: pointer; }
+    #inloggning { padding: 18px; max-width: 520px; margin: 0 auto; }
     #inloggning p { line-height: 1.5; }
     #googleKnapp { margin-top: 16px; display: flex; justify-content: center; }
   </style>
 </head>
 <body>
-  <header>
-    <h1>Kvitton</h1>
-    <small id="versionText">v2.003</small>
-  </header>
-
-  <main>
-    <section id="inloggning" class="dold">
+  <!-- Inloggning -->
+  <div id="inloggningsvy" class="dold">
+    <header><div><h1>Kvitton</h1><small class="versionText"></small></div></header>
+    <section id="inloggning">
       <p>Logga in med ditt Google-konto. Det behövs bara en gång per telefon.</p>
       <div id="googleKnapp"></div>
       <p id="inloggningsfel" style="color: var(--fel)"></p>
     </section>
+  </div>
 
-    <section id="app" class="dold">
-      <label for="kamera" class="stor">📷 Fota kvitto</label>
-      <input id="kamera" type="file" accept="image/*" capture="environment">
-
-      <label for="galleri" class="sekundar">Välj bild eller pdf</label>
+  <!-- Kamera -->
+  <div id="kameravy" class="dold">
+    <video id="video" playsinline muted autoplay></video>
+    <div id="blixt"></div>
+    <div id="kamerafel" class="dold">
+      <div id="kamerafelText">Kameran kunde inte startas.</div>
+      <label for="reservKamera" class="sekundar" style="max-width:280px">📷 Fota med telefonens kamera</label>
+      <input id="reservKamera" type="file" accept="image/*" capture="environment">
+    </div>
+    <div id="status">Rikta kameran mot kvittot</div>
+    <button id="lampa" class="rundknapp dold" aria-label="Ficklampa">🔦</button>
+    <div id="kontroller">
+      <label for="galleri" class="rundknapp"><span>🖼️</span>Galleri</label>
       <input id="galleri" type="file" accept="image/*,application/pdf" multiple>
+      <button id="slutare" aria-label="Ta bild"></button>
+      <button id="tillLista" class="rundknapp"><span>☰</span>Lista</button>
+    </div>
+  </div>
 
-      <details>
-        <summary>Projekt och betalsätt (valfritt)</summary>
-        <label for="projekt">Projekt/kund</label>
+  <!-- Lista -->
+  <div id="listvy" class="dold">
+    <header>
+      <div><h1>Kvitton</h1><small class="versionText"></small></div>
+      <button id="tillKamera">📷 Kamera</button>
+    </header>
+    <main>
+      <div class="ruta">
+        <label class="falt" for="projekt">Projekt/kund</label>
         <input id="projekt" type="text" placeholder="Gäller nästa kvitto">
-        <label for="betalsatt">Betalsätt</label>
+        <label class="falt" for="betalsatt">Betalsätt</label>
         <select id="betalsatt">
           <option value="">Fyll i vid granskning</option>
           <option>Företagskort</option>
           <option>Privat utlägg</option>
           <option>Faktura</option>
         </select>
-      </details>
+        <p>Fyll i före fotot. Uppgifterna gäller nästa kvitto och töms sedan.</p>
+      </div>
+
+      <label for="galleri2" class="sekundar">Välj bild eller pdf</label>
+      <input id="galleri2" type="file" accept="image/*,application/pdf" multiple>
 
       <h2>Senaste</h2>
       <div id="lista"></div>
-    </section>
-  </main>
-
-  <footer id="sidfot" class="dold">
-    <span id="inloggadSom"></span><br>
-    <button id="loggaUt">Logga ut från den här telefonen</button>
-  </footer>
+    </main>
+    <footer>
+      <span id="inloggadSom"></span><br>
+      <button id="loggaUt">Logga ut från den här telefonen</button>
+    </footer>
+  </div>
 
   <script src="app.js"></script>
 </body>
