@@ -1,8 +1,15 @@
 /**
  * Kvittoappen – Kod.gs
- * VERSION 2.008  (heltal = etapp, decimaler = löpnummer inom etappen)
+ * VERSION 3.01  (heltal = etapp, decimaler = löpnummer inom etappen)
  *
  * Ändringar
+ * 3.01   – Etapp 3 (datorsidan). Ny kolumn "Källa" sist i arket: Kamera, Galleri, Dator, Mejl
+ *          eller Arket (sidopanelen). Kolumnen och rubriken läggs till automatiskt i befintliga ark.
+ *          Äldre versioner av telefonappen som inte anger källa: kamerafoton känns igen på
+ *          filnamnet "Kvitto ÅÅÅÅ-MM-DD HH.MM.SS.jpg", övriga blir Galleri.
+ *        – Kvittologgen kan bläddras: "start" anger var listan börjar, "totalt" ger antalet
+ *          kvitton och varje post har sin källa. Högst 50 poster per anrop.
+ *        – Bild: med "original" skickas pdf-filen själv i stället för en förhandsbild (datorsidan).
  * 2.008  – Avvisade rader får tomma fält för momstyp, kategori och valuta när inget kunde läsas
  *          (i stället för förvalda värden som "Ingen moms" och "Förbrukningsmaterial").
  * 2.007  – Betalsätt är bara "Företag" eller "Privat" (Faktura borttagen).
@@ -42,7 +49,7 @@
  *   ENHETSHEMLIGHET    – skapas automatiskt. Ta bort den för att logga ut alla enheter.
  */
 
-const VERSION = '2.008';
+const VERSION = '3.01';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const NYCKEL_DAGAR = 90;
 const FLIK = 'Kvitton';
@@ -57,13 +64,14 @@ const KATEGORIER = [
 const MOMSTYPER = ['Svensk moms', 'Ingen moms', 'EU omvänd skattskyldighet', 'Utländsk moms', 'Import utanför EU'];
 const BETALSATT = ['Företag', 'Privat'];
 const STATUSAR = ['Ej granskad', 'Godkänd', 'Avvisad – fyll i', 'Makulerad'];
+const KALLOR = ['Kamera', 'Galleri', 'Dator', 'Mejl', 'Arket'];
 
 const KOLUMNER = [
   'Ver.nr', 'Datum', 'Säljare', 'Momsreg.nr', 'Beskrivning',
   'Netto', 'Moms 25%', 'Moms 12%', 'Moms 6%', 'Moms totalt', 'Brutto',
   'Valuta', 'Belopp SEK', 'Momstyp', 'Kategori', 'Betalsätt', 'Utlägg reglerat',
   'Projekt/kund', 'Privatköp', 'Repr. deltagare', 'Repr. syfte',
-  'Kommentar', 'Att kontrollera', 'Fil', 'Inläst', 'Modell', 'Status', 'Granskad'
+  'Kommentar', 'Att kontrollera', 'Fil', 'Inläst', 'Modell', 'Status', 'Granskad', 'Källa'
 ];
 const BELOPPSKOLUMNER = ['Netto', 'Moms 25%', 'Moms 12%', 'Moms 6%', 'Moms totalt', 'Brutto', 'Belopp SEK'];
 
@@ -177,6 +185,7 @@ function installera() {
 
 function behandlaKvitto(fil) {
   const logg = { fil: fil.namn || '', modell: '', vernr: '', usage: null, ra: '' };
+  if (!fil.kalla) fil.kalla = 'Arket';   // sidopanelen i arket anger ingen källa
   const props = PropertiesService.getScriptProperties();
   let nyckel;
 
@@ -268,17 +277,20 @@ function doPost(e) {
         const fil = req.fil || {};
         fil.projekt = req.projekt || '';
         fil.betalsatt = req.betalsatt || '';
+        fil.kalla = KALLOR.indexOf(req.kalla) >= 0 ? req.kalla
+          : (/^Kvitto \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2}\.jpg$/.test(fil.namn || '') ? 'Kamera' : 'Galleri');
         svar = Object.assign({ ok: true, version: VERSION }, behandlaKvitto(fil));
         break;
       }
       case 'logg': {
         verifieraEnhetsnyckel(req.nyckel);
-        svar = Object.assign({ ok: true, version: VERSION }, hamtaLogg(Math.min(Number(req.antal) || 6, 30)));
+        svar = Object.assign({ ok: true, version: VERSION },
+          hamtaLogg(Math.min(Number(req.antal) || 6, 50), Math.max(0, Number(req.start) || 0)));
         break;
       }
       case 'bild': {
         verifieraEnhetsnyckel(req.nyckel);
-        svar = Object.assign({ ok: true, version: VERSION }, hamtaBild(String(req.fileId || '')));
+        svar = Object.assign({ ok: true, version: VERSION }, hamtaBild(String(req.fileId || ''), !!req.original));
         break;
       }
       default:
@@ -345,29 +357,30 @@ function verifieraEnhetsnyckel(nyckel) {
 
 // ---------- Kvittologg och bilder till telefonappen ----------
 
-function hamtaLogg(antal) {
+function hamtaLogg(antal, start) {
+  start = start || 0;
   const blad = hamtaBlad();
   const sista = sistaRad(blad);
   const k = namn => KOLUMNER.indexOf(namn);
-  if (sista < 2) return { ogranskade: 0, poster: [] };
-  const omrade = blad.getRange(2, 1, sista - 1, KOLUMNER.length);
-  const varden = omrade.getValues();
+  if (sista < 2) return { ogranskade: 0, totalt: 0, poster: [] };
+  const varden = blad.getRange(2, 1, sista - 1, KOLUMNER.length).getValues();
   const lankar = blad.getRange(2, k('Fil') + 1, sista - 1, 1).getRichTextValues();
 
   let ogranskade = 0;
-  varden.forEach(r => {
+  const index = [];                       // rader med ver.nr, nyast först
+  for (let i = varden.length - 1; i >= 0; i--) {
+    const r = varden[i];
     const st = String(r[k('Status')]);
     if (st === 'Ej granskad' || st === 'Avvisad – fyll i') ogranskade++;
-  });
+    if (r[k('Ver.nr')]) index.push(i);
+  }
 
-  const poster = [];
-  for (let i = varden.length - 1; i >= 0 && poster.length < antal; i--) {
+  const poster = index.slice(start, start + antal).map(i => {
     const r = varden[i];
-    if (!r[k('Ver.nr')]) continue;
     const url = lankar[i][0] ? (lankar[i][0].getLinkUrl() || '') : '';
     const m = url.match(/\/d\/([^/]+)/);
     const inlast = r[k('Inläst')];
-    poster.push({
+    return {
       vernr: String(r[k('Ver.nr')]),
       saljare: String(r[k('Säljare')] || ''),
       brutto: r[k('Brutto')] === '' ? null : Number(r[k('Brutto')]),
@@ -375,21 +388,22 @@ function hamtaLogg(antal) {
       status: String(r[k('Status')] || ''),
       betalsatt: String(r[k('Betalsätt')] || ''),
       kontrollera: String(r[k('Att kontrollera')] || ''),
+      kalla: String(r[k('Källa')] || ''),
       inlast: inlast instanceof Date ? inlast.getTime() : null,
       fileId: m ? m[1] : ''
-    });
-  }
-  return { ogranskade: ogranskade, poster: poster };
+    };
+  });
+  return { ogranskade: ogranskade, totalt: index.length, start: start, poster: poster };
 }
 
-function hamtaBild(fileId) {
+function hamtaBild(fileId, original) {
   if (!/^[\w-]{10,}$/.test(fileId)) throw new Error('Ogiltigt fil-id.');
   const token = ScriptApp.getOAuthToken();
   const bas = 'https://www.googleapis.com/drive/v3/files/' + fileId;
   const info = JSON.parse(UrlFetchApp.fetch(bas + '?fields=mimeType,thumbnailLink,name',
     { headers: { Authorization: 'Bearer ' + token } }).getContentText());
   let blob;
-  if (String(info.mimeType).indexOf('image/') === 0) {
+  if (String(info.mimeType).indexOf('image/') === 0 || (original && info.mimeType === 'application/pdf')) {
     blob = UrlFetchApp.fetch(bas + '?alt=media', { headers: { Authorization: 'Bearer ' + token } }).getBlob();
   } else if (info.thumbnailLink) {
     blob = UrlFetchApp.fetch(info.thumbnailLink.replace(/=s\d+$/, '=s1600'),
@@ -534,7 +548,20 @@ function hamtaBlad() {
     blad = ss.getSheets()[0];
     blad.setName(FLIK);
   }
+  sakerstallKolumner(blad);
   return blad;
+}
+
+// Lägger till kolumner som tillkommit i senare versioner (t.ex. Källa) i ett befintligt ark.
+function sakerstallKolumner(blad) {
+  if (blad.getMaxColumns() < KOLUMNER.length) {
+    blad.insertColumnsAfter(blad.getMaxColumns(), KOLUMNER.length - blad.getMaxColumns());
+  }
+  const sista = KOLUMNER.length;
+  const cell = blad.getRange(1, sista);
+  if (cell.getValue() !== KOLUMNER[sista - 1]) {
+    cell.setValue(KOLUMNER[sista - 1]).setFontWeight('bold').setBackground('#eeeeee');
+  }
 }
 
 function sistaRad(blad) {
@@ -641,7 +668,8 @@ function skrivRad(blad, vernr, t, fil, sparad, modell, kontroller, extra) {
     'Inläst': new Date(),
     'Modell': modell,
     'Status': extra.status || 'Ej granskad',
-    'Granskad': ''
+    'Granskad': '',
+    'Källa': fil.kalla || ''
   };
 
   const k = namn => KOLUMNER.indexOf(namn) + 1;

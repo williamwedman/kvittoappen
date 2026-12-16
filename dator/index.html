@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<!--
+  Kvittoappen – dator/index.html (datorsidan)
+  VERSION 3.01
+  3.01 – Första versionen. Dra och släpp eller välj bilder och pdf, klistra in skärmdumpar (Cmd+V),
+         kontoval Privat / – / Företag, listan "Skickas nu", Senaste med pilar och bildvisare.
+-->
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kvittologg</title>
+  <link rel="icon" href="../ikon-192.png">
+  <script src="https://accounts.google.com/gsi/client" async></script>
+  <style>
+    :root { --mork: #3A3A3A; --orange: #F38E30; --beige: #F5F5E5; --gron: #7fbf7f; --rod: #e06a5f; --rad: 60px; --fot: 44px; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { min-height: 100%; }
+    body { font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--beige);
+           background: radial-gradient(ellipse at 50% -20%, rgba(243,142,48,.10), transparent 55%), #2f2f2f; background-attachment: fixed; }
+    button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+    .dold { display: none !important; }
+    .kort { background: rgba(245,245,229,.06); border: 1px solid rgba(245,245,229,.12); border-radius: 18px; overflow: hidden; }
+    h2 { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: rgba(245,245,229,.5); margin: 22px 0 10px 4px; }
+
+    /* ---------- Topp ---------- */
+    .topp { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 26px 40px; }
+    .logo { display: flex; align-items: center; gap: 12px; font-size: 20px; font-weight: 500; }
+    .logo svg { width: 38px; height: 38px; }
+    #konto { position: relative; display: flex; width: 280px; height: 44px; border-radius: 22px; padding: 4px;
+             background: rgba(30,30,30,.38); border: 1px solid rgba(245,245,229,.18); }
+    #konto .knopp { position: absolute; top: 4px; bottom: 4px; border-radius: 18px; background: var(--orange); transition: left .2s, width .2s; }
+    #konto button { position: relative; z-index: 2; font-size: 14px; font-weight: 600; transition: color .2s; }
+    #konto .sida { flex: 1; } #konto .mitt { flex: .55; opacity: .7; }
+    #konto button.vald { color: var(--mork); opacity: 1; }
+    .anv { justify-self: end; font-size: 12px; color: rgba(245,245,229,.4); text-align: right; line-height: 1.6; }
+    .anv button { font-size: 12px; color: rgba(245,245,229,.55); text-decoration: underline; }
+
+    /* ---------- Två kolumner ---------- */
+    main { display: grid; grid-template-columns: 1.1fr 1fr; gap: 32px; padding: 0 40px 40px; align-items: stretch; }
+    .vanster { display: flex; flex-direction: column; }
+    #slapp { flex: 1; min-height: 240px; border: 2px dashed rgba(245,245,229,.22); border-radius: 24px; display: flex; flex-direction: column;
+             align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 20px; transition: border-color .15s, background .15s; }
+    body.drar #slapp { border-color: var(--orange); background: rgba(243,142,48,.06); }
+    .ikruta { width: 74px; height: 74px; border-radius: 20px; background: rgba(243,142,48,.15); color: var(--orange);
+              display: flex; align-items: center; justify-content: center; }
+    #slapp b { font-size: 20px; font-weight: 600; }
+    #slapp small { font-size: 14px; color: rgba(245,245,229,.55); line-height: 1.5; }
+    .pill { padding: 11px 22px; border-radius: 24px; background: var(--beige); color: var(--mork); font-weight: 700; font-size: 14px; }
+    input[type=file] { display: none; }
+
+    /* ---------- Rader ---------- */
+    .post { height: var(--rad); display: flex; align-items: center; gap: 12px; padding: 0 18px; border-bottom: 1px solid rgba(245,245,229,.07); width: 100%; text-align: left; }
+    button.post:hover { background: rgba(245,245,229,.04); }
+    .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: rgba(245,245,229,.3); }
+    .dot.ok { background: var(--gron); } .dot.varn { background: var(--orange); } .dot.fel { background: var(--rod); }
+    .dot.skickas { background: var(--orange); animation: puls 1s ease-in-out infinite alternate; }
+    @keyframes puls { to { opacity: .35; } }
+    .post .t { flex: 1; min-width: 0; }
+    .post b { display: block; font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .post small { display: block; font-size: 12px; color: rgba(245,245,229,.55); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .post .b { font-size: 14.5px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .kalla { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; padding: 3px 7px; border-radius: 6px;
+             background: rgba(245,245,229,.08); color: rgba(245,245,229,.6); text-transform: uppercase; }
+    .bar { height: 4px; border-radius: 2px; background: rgba(245,245,229,.12); margin-top: 6px; overflow: hidden; }
+    .bar i { display: block; height: 100%; width: 40%; background: var(--orange); border-radius: 2px; animation: glid 1.4s ease-in-out infinite; }
+    @keyframes glid { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+    .smaknapp { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(245,245,229,.08); flex: none; }
+    .smaknapp:hover { background: rgba(245,245,229,.16); }
+    .tomrad { height: var(--rad); display: flex; align-items: center; justify-content: center; font-size: 13px; color: rgba(245,245,229,.35);
+              border-bottom: 1px solid rgba(245,245,229,.07); }
+    @keyframes ny { from { background: rgba(243,142,48,.28); } to { background: transparent; } }
+    .post.ny { animation: ny 2.5s ease-out; }
+    .fot { height: var(--fot); display: flex; align-items: center; justify-content: center; gap: 18px; font-size: 12.5px;
+           color: rgba(245,245,229,.55); font-variant-numeric: tabular-nums; }
+    .fot .pil { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(245,245,229,.07); }
+    .fot .pil:disabled { opacity: .3; cursor: default; }
+    .fot .pil:not(:disabled):hover { background: rgba(245,245,229,.16); }
+    #koKort { height: calc(3 * var(--rad) + var(--fot) + 2px); }
+    #koKort .fot, #senasteKort .fot { border-top: 1px solid rgba(245,245,229,.07); }
+    #koRader .post:last-child, #koRader .tomrad:last-child, #senasteRader > :last-child { border-bottom: 0; }
+
+    /* ---------- Höger ---------- */
+    #granska { display: flex; align-items: center; gap: 16px; padding: 20px 22px; width: 100%; text-align: left; opacity: .6; cursor: default; }
+    #granska .ik { width: 48px; height: 48px; border-radius: 13px; background: rgba(243,142,48,.18); color: var(--orange);
+                   display: flex; align-items: center; justify-content: center; flex: none; }
+    #granska b { display: block; font-size: 18px; } #granska small { font-size: 13px; color: rgba(245,245,229,.6); }
+    #antal { margin-left: auto; background: var(--orange); color: var(--mork); font-weight: 800; border-radius: 12px; padding: 5px 12px; }
+
+    /* ---------- Dra filer över fönstret ---------- */
+    #dragLager { position: fixed; inset: 0; z-index: 30; background: rgba(36,36,36,.82); backdrop-filter: blur(6px);
+                 display: none; align-items: center; justify-content: center; pointer-events: none; }
+    body.drar #dragLager { display: flex; }
+    #dragLager .ruta { position: absolute; inset: 40px; border: 2px dashed var(--orange); border-radius: 24px; background: rgba(243,142,48,.06);
+                       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; }
+    #dragLager .ikruta { width: 110px; height: 110px; border-radius: 28px; }
+    #dragText { font-size: 30px; font-weight: 600; }
+    #dragKonto { font-size: 16px; color: rgba(245,245,229,.6); } #dragKonto b { color: var(--orange); }
+
+    /* ---------- Bildvisare ---------- */
+    #visare { position: fixed; inset: 0; z-index: 40; background: rgba(21,21,21,.94); display: flex; flex-direction: column; align-items: center; padding: 24px 40px; }
+    #visareRubrik { font-size: 14px; color: rgba(245,245,229,.6); margin-bottom: 16px; }
+    #visareYta { flex: 1; width: 100%; display: flex; align-items: center; justify-content: center; overflow: auto; min-height: 0; }
+    #visareBild { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.5); cursor: zoom-in; }
+    #visareYta.zoom { align-items: flex-start; justify-content: flex-start; }
+    #visareYta.zoom #visareBild { max-width: none; max-height: none; cursor: zoom-out; }
+    #visarePdf { width: min(1000px, 100%); height: 100%; border: 0; border-radius: 10px; background: #fff; }
+    #visareLaddar { display: flex; flex-direction: column; align-items: center; gap: 16px; font-size: 13px; color: rgba(245,245,229,.55); }
+    #visareLaddar svg { width: 110px; height: 110px; }
+    @keyframes fyll { 0% { stroke-dashoffset: 1156.1; } 70% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: 0; } }
+    .framsteg { animation: fyll 1.6s cubic-bezier(.45,.05,.35,1) infinite; }
+    #stang { margin-top: 18px; height: 52px; width: 260px; border-radius: 26px; display: flex; align-items: center; justify-content: center; gap: 10px;
+             font-size: 15px; font-weight: 700; background: var(--beige); color: var(--mork); flex: none; }
+
+    /* ---------- Inloggning ---------- */
+    #inloggningsvy { min-height: 100vh; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 30px; gap: 10px; }
+    #inloggningsvy svg { width: 80px; height: 80px; margin-bottom: 10px; }
+    #inloggningsvy h1 { font-size: 24px; font-weight: 500; }
+    #inloggningsvy p { color: rgba(245,245,229,.65); line-height: 1.5; }
+    #googleKnapp { margin-top: 18px; }
+    #inloggningsfel { margin-top: 10px; color: var(--rod); }
+
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } .topp { grid-template-columns: 1fr; gap: 14px; justify-items: center; } .anv { justify-self: center; text-align: center; } }
+  </style>
+</head>
+<body>
+  <svg style="display:none"><symbol id="ikon" viewBox="51.2 51.2 409.6 409.6"><circle cx="256" cy="256" r="204.8" fill="#3A3A3A"/>
+    <circle cx="256" cy="256" r="184" fill="none" stroke="#F5F5E5" stroke-width="24"/>
+    <path d="M193 146H319V358L308.5 344L298 358L287.5 344L277 358L266.5 344L256 358L245.5 344L235 358L224.5 344L214 358L203.5 344L193 358Z" fill="#F5F5E5"/>
+    <g stroke-linecap="round" stroke-width="13"><path d="M216 192H296" stroke="#3A3A3A"/><path d="M216 226H265.6" stroke="#3A3A3A"/><path d="M216 260H296" stroke="#3A3A3A"/><path d="M216 308H296" stroke="#F38E30"/></g></symbol>
+    <symbol id="upp" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></g></symbol></svg>
+
+  <!-- Inloggning -->
+  <div id="inloggningsvy" class="dold">
+    <svg><use href="#ikon"/></svg>
+    <h1>Kvittologg</h1>
+    <p>Logga in med ditt Google-konto.<br>Inloggningen gäller i 90 dagar i den här webbläsaren.</p>
+    <div id="googleKnapp"></div>
+    <p id="inloggningsfel"></p>
+  </div>
+
+  <!-- Huvudvy -->
+  <div id="huvudvy" class="dold">
+    <div class="topp">
+      <div class="logo"><svg><use href="#ikon"/></svg>Kvittologg</div>
+      <div id="konto" role="radiogroup" aria-label="Konto">
+        <span class="knopp"></span>
+        <button class="sida" data-konto="Privat">Privat</button>
+        <button class="mitt" data-konto="">–</button>
+        <button class="sida" data-konto="Företag">Företag</button>
+      </div>
+      <div class="anv"><span id="inloggadSom"></span> · <button id="loggaUt">Logga ut</button><br><span id="giltighet"></span></div>
+    </div>
+
+    <main>
+      <div class="vanster">
+        <div id="slapp">
+          <span class="ikruta"><svg width="34" height="34"><use href="#upp"/></svg></span>
+          <b>Släpp kvitton här</b>
+          <small>Bilder och pdf, flera åt gången. Kontot ovan gäller alla.<br>Skärmdumpar klistras in med Cmd+V.</small>
+          <button id="valj" class="pill">Välj filer</button>
+          <input id="filval" type="file" accept="image/*,application/pdf" multiple>
+        </div>
+        <h2>Skickas nu</h2>
+        <div id="koKort" class="kort"><div id="koRader"></div><div id="koFot" class="fot"></div></div>
+      </div>
+
+      <div class="hoger">
+        <button id="granska" class="kort" disabled>
+          <span class="ik"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
+          <span><b>Granska kvitton</b><small>Kommer i en senare etapp</small></span>
+          <span id="antal" class="dold">0</span>
+        </button>
+        <h2>Senaste</h2>
+        <div id="senasteKort" class="kort"><div id="senasteRader"></div><div id="senasteFot" class="fot"></div></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Filer dras över fönstret -->
+  <div id="dragLager"><div class="ruta">
+    <span class="ikruta"><svg width="52" height="52"><use href="#upp"/></svg></span>
+    <div id="dragText">Släpp för att läsa in</div>
+    <div id="dragKonto"></div>
+  </div></div>
+
+  <!-- Bildvisare -->
+  <div id="visare" class="dold">
+    <div id="visareRubrik"></div>
+    <div id="visareYta">
+      <img id="visareBild" class="dold" alt="">
+      <iframe id="visarePdf" class="dold" title="Kvitto"></iframe>
+      <div id="visareLaddar"><svg viewBox="51.2 51.2 409.6 409.6">
+        <circle cx="256" cy="256" r="184" fill="none" stroke="rgba(245,245,229,.22)" stroke-width="24"/>
+        <circle class="framsteg" cx="256" cy="256" r="184" fill="none" stroke="#F38E30" stroke-width="24" stroke-linecap="round"
+                stroke-dasharray="1156.1" stroke-dashoffset="1156.1" transform="rotate(-90 256 256)"/>
+        <path d="M193 146H319V358L308.5 344L298 358L287.5 344L277 358L266.5 344L256 358L245.5 344L235 358L224.5 344L214 358L203.5 344L193 358Z" fill="#F5F5E5"/>
+        <g stroke-linecap="round" stroke-width="13"><path d="M216 192H296" stroke="#3A3A3A"/><path d="M216 226H265.6" stroke="#3A3A3A"/><path d="M216 260H296" stroke="#3A3A3A"/><path d="M216 308H296" stroke="#F38E30"/></g>
+      </svg><span id="visareText"></span></div>
+    </div>
+    <button id="stang"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>Stäng</button>
+  </div>
+
+  <script src="dator.js"></script>
+</body>
+</html>

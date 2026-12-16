@@ -1,6 +1,7 @@
 /*
   Kvittoappen – app.js (telefonappen)
-  VERSION 2.01
+  VERSION 2.02
+  2.02  – Skickar källan till arket: Kamera (slutaren och reservkameran) eller Galleri.
   2.01  – Fotoanimation: bilden fryses när man fotar och flyger ner i menyknappen.
           Menyknappen visar uppladdningen (snurrande orange ring och antal) och resultatet kort:
           grönt = sparat, orange = sparat men kontrollera/avvisat, rött = inte sparat.
@@ -21,7 +22,7 @@
   2.004 – Kameran inne i appen.
   2.003 – Första versionen.
 */
-const VERSION = '2.01';
+const VERSION = '2.02';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000;   // längsta sida i pixlar på bilden som skickas
@@ -285,7 +286,7 @@ $('slutare').onclick = async () => {
     const data = skalaTillJpeg(kalla);
     const namn = 'Kvitto ' + tidsstampel() + '.jpg';
     sparaLokalt(namn, data);
-    koa({ namn: namn, mimeType: 'image/jpeg', data: data });
+    koa({ namn: namn, mimeType: 'image/jpeg', data: data, kalla: 'Kamera' });
   } catch (e) {
     visaStatus('Bilden kunde inte tas: ' + e.message, 'fel');
   }
@@ -393,7 +394,7 @@ function visaStatus(text, klass) {
     const filer = Array.from(e.target.files);
     e.target.value = '';
     for (const f of filer) {
-      try { koa(await forbered(f)); }
+      try { const fil = await forbered(f); fil.kalla = id === 'galleri' ? 'Galleri' : 'Kamera'; koa(fil); }
       catch (err) { visaStatus('✗ ' + f.name + ': ' + err.message, 'fel'); }
     }
   };
@@ -434,7 +435,7 @@ function koa(fil) {
 
 async function skicka(fil, valtKonto, post) {
   try {
-    const r = await anropa({ action: 'kvitto', nyckel: lagra.get('nyckel'), fil: fil, betalsatt: valtKonto });
+    const r = await anropa({ action: 'kvitto', nyckel: lagra.get('nyckel'), fil: fil, betalsatt: valtKonto, kalla: fil.kalla });
     if (!r.ok) {
       if (String(r.fel).startsWith('INLOGGNING')) loggaUt(r.fel.replace('INLOGGNING: ', ''));
       throw new Error(r.fel);
