@@ -1,6 +1,10 @@
 /*
   Kvittoappen – app.js (telefonappen)
-  VERSION 2.009
+  VERSION 2.01
+  2.01  – Fotoanimation: bilden fryses när man fotar och flyger ner i menyknappen.
+          Menyknappen visar uppladdningen (snurrande orange ring och antal) och resultatet kort:
+          grönt = sparat, orange = sparat men kontrollera/avvisat, rött = inte sparat.
+          Bannern visar inte längre "Skickar…" eller resultat, bara fel där kvittot inte sparades.
   2.009 – Egen laddningsskärm som tonas bort när kameran visar bild. Bildvisaren: hela kvittot
           centrerat utan skrollning, nyp för att zooma, dra för att flytta, dubbeltryck för att
           zooma in/ut, svep ner för att stänga. Säljare visas överst i bildvisaren.
@@ -17,7 +21,7 @@
   2.004 – Kameran inne i appen.
   2.003 – Första versionen.
 */
-const VERSION = '2.009';
+const VERSION = '2.01';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000;   // längsta sida i pixlar på bilden som skickas
@@ -194,7 +198,7 @@ async function startaKamera() {
     $('lampa').classList.toggle('dold', !kap.torch);
     lampaPa = false;
     $('lampa').classList.remove('pa');
-    if (!iKo && !statusTimer) visaStatus('Rikta kameran mot kvittot', '');
+    if (!statusTimer) visaStatus('Rikta kameran mot kvittot', '');
     kontrolleraBild();
   } catch (e) {
     strom = null;
@@ -268,6 +272,7 @@ $('slutare').onclick = async () => {
   $('blixt').style.opacity = '0.8';
   requestAnimationFrame(() => { $('blixt').style.transition = 'opacity .25s'; $('blixt').style.opacity = '0'; });
   if (navigator.vibrate) navigator.vibrate(30);
+  frysBild();
   try {
     let kalla;
     try {
@@ -285,6 +290,59 @@ $('slutare').onclick = async () => {
     visaStatus('Bilden kunde inte tas: ' + e.message, 'fel');
   }
 };
+
+// Fryser kamerabilden och låter den krympa ner i menyknappen.
+let landning = Promise.resolve();   // ringen och antalet visas först när bilden landat
+function frysBild() {
+  const v = $('video');
+  if (!v.videoWidth) return;
+  const c = document.createElement('canvas');
+  c.id = 'frys';
+  c.width = v.videoWidth;
+  c.height = v.videoHeight;
+  try { c.getContext('2d').drawImage(v, 0, 0); } catch (e) { return; }
+  $('kameravy').append(c);
+  const W = window.innerWidth, H = window.innerHeight;
+  const m = $('tillLista').getBoundingClientRect();
+  const s = m.width / W;
+  const tx = m.left, ty = m.top + m.height / 2 - H * s / 2;
+  const fard = c.animate([
+    { transform: 'translate(0px,0px) scale(1)', borderRadius: '0px', offset: 0 },
+    { transform: 'translate(0px,0px) scale(1)', borderRadius: '0px', offset: 0.25 },
+    { transform: 'translate(' + W * 0.06 + 'px,' + H * 0.07 + 'px) scale(.88)', borderRadius: '18px', offset: 0.5 },
+    { transform: 'translate(' + tx + 'px,' + ty + 'px) scale(' + s + ')', borderRadius: W / 2 + 'px', offset: 1 }
+  ], { duration: 1000, easing: 'cubic-bezier(.5,0,.6,1)', fill: 'forwards' });
+  let landat;
+  landning = new Promise(ok => { landat = ok; });
+  setTimeout(() => landat(), 1500);   // reserv om animationen avbryts
+  fard.onfinish = () => {
+    landat();
+    c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: 'forwards' }).onfinish = () => c.remove();
+    $('tillLista').animate([{ transform: 'scale(1)' }, { transform: 'scale(1.18)' }, { transform: 'scale(1)' }], { duration: 350 });
+  };
+}
+
+// ---------- Menyknappen: uppladdning och resultat ----------
+
+const RESULTATIKON = {
+  ok: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#F5F5E5" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  varn: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#3A3A3A" stroke-width="2.8" stroke-linecap="round"><path d="M12 6v8M12 18.5v.01"/></svg>',
+  fel: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#F5F5E5" stroke-width="2.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+};
+let resultatTimer = null;
+
+function ritaMeny() {
+  $('tillLista').classList.toggle('laddar', iKo > 0);
+  if (iKo > 0) $('menyAntal').textContent = iKo;
+}
+
+function visaResultat(klass) {
+  const r = $('menyResultat');
+  r.innerHTML = RESULTATIKON[klass];
+  r.className = 'visas ' + klass;
+  clearTimeout(resultatTimer);
+  resultatTimer = setTimeout(() => { r.className = ''; }, 1300);
+}
 
 // Sparar en kopia i telefonens Hämtade filer innan bilden skickas.
 function sparaLokalt(namn, base64data) {
@@ -323,7 +381,7 @@ function visaStatus(text, klass) {
   if (klass) {
     statusTimer = setTimeout(() => {
       statusTimer = null;
-      if (!iKo) visaStatus('Rikta kameran mot kvittot', '');
+      visaStatus('Rikta kameran mot kvittot', '');
     }, 6000);
   }
 }
@@ -370,7 +428,7 @@ function koa(fil) {
   const post = { namn: fil.namn, text: 'Skickas…', konto: valtKonto };
   pagaende.push(post);
   iKo++;
-  visaStatus('Skickar ' + iKo + '…', '');
+  landning.then(ritaMeny);
   ko = ko.then(() => skicka(fil, valtKonto, post));
 }
 
@@ -382,15 +440,13 @@ async function skicka(fil, valtKonto, post) {
       throw new Error(r.fel);
     }
     iKo--;
-    if (r.avvisad) {
-      visaStatus(iKo ? 'Skickar ' + iKo + '…' : r.vernr + ' avvisad – fyll i manuellt', iKo ? '' : 'fel');
-    } else {
-      const klass = r.att_kontrollera ? 'varn' : 'ok';
-      visaStatus(iKo ? 'Skickar ' + iKo + '…' : r.saljare + ' ' + belopp(r.brutto) + ' ' + r.valuta, iKo ? '' : klass);
-    }
+    ritaMeny();
+    visaResultat(r.avvisad || r.att_kontrollera ? 'varn' : 'ok');
   } catch (e) {
     iKo--;
-    visaStatus('✗ ' + e.message, 'fel');
+    ritaMeny();
+    visaResultat('fel');
+    visaStatus('✗ Inte sparat: ' + e.message, 'fel');
   } finally {
     pagaende.splice(pagaende.indexOf(post), 1);
     if (!$('listvy').classList.contains('dold')) laddaLogg(visarLang);
