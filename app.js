@@ -1,6 +1,10 @@
 /*
   Kvittoappen – app.js (telefonappen)
-  VERSION 5.01
+  VERSION 5.02
+  5.02 – Granskning: ny bild kan också väljas från galleriet i kameran (ersätter det avvisade kvittot i
+         stället för att bli ett nytt). Dubbletter: NY (orange) och TIDIGARE ovanför bilderna.
+         "Ta ny bild" som glasknapp. Kommentar och beskrivning radbryts och växer.
+         Loggen uppdateras direkt efter granskningen (antal och färger), sedan hämtas den i bakgrunden.
   5.01 – Granskning i telefonen (etapp 5). Öppnas från Granska kvitton i loggen. Ett kvitto i taget,
          bilden överst (tryck för helskärm med zoom), viktigaste fälten direkt och "Fler fält" för
          momstyp, momssatser, kommentar, beskrivning och momsreg.nr. Knapparna sitter fast längst ner:
@@ -28,7 +32,7 @@
   2.004 – Kameran inne i appen.
   2.003 – Första versionen.
 */
-const VERSION = '5.01';
+const VERSION = '5.02';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000;   // längsta sida i pixlar på bilden som skickas
@@ -403,7 +407,12 @@ function visaStatus(text, klass) {
     const filer = Array.from(e.target.files);
     e.target.value = '';
     for (const f of filer) {
-      try { const fil = await forbered(f); fil.kalla = id === 'galleri' ? 'Galleri' : 'Kamera'; koa(fil); }
+      try {
+        const fil = await forbered(f);
+        fil.kalla = id === 'galleri' ? 'Galleri' : 'Kamera';
+        if (ersattPost) { ersattBild = fil; history.back(); return; }   // ny bild till ett avvisat kvitto
+        koa(fil);
+      }
       catch (err) { visaStatus('✗ ' + f.name + ': ' + err.message, 'fel'); }
     }
   };
@@ -765,13 +774,20 @@ async function oppnaGranskning() {
 // Anropas när bakåt-steget redan är taget (knapp, svep från kanten eller ✕).
 function stangGranskning() {
   $('granskvy').classList.add('dold');
-  if (G.sess && G.sess.godk + G.sess.mak) {
-    const a = $('antal');
-    const kvar = Math.max(0, (Number(a.textContent) || 0) - G.sess.godk - G.sess.mak);
-    a.textContent = kvar; a.classList.toggle('dold', !kvar);
-    $('granskaText').textContent = kvar ? kvar + ' väntar på granskning' : 'Allt är granskat';
-    G.sess = { godk: 0, andr: 0, mak: 0, hopp: 0 };
+  // Loggen uppdateras direkt med det som granskats (antal och färger), sedan hämtas den på riktigt.
+  const beslutade = Object.keys(G.beslut || {});
+  if (beslutade.length) {
+    let cache = null;
+    try { cache = JSON.parse(lagra.get('logg') || 'null'); } catch (e) { cache = null; }
+    if (cache) {
+      cache.ogranskade = Math.max(0, (cache.ogranskade || 0) - beslutade.length);
+      (cache.poster || []).forEach(q => { if (G.beslut[q.vernr]) q.status = G.beslut[q.vernr]; });
+      lagra.set('logg', JSON.stringify(cache));
+      ritaLogg(cache, visarLang, false);
+    }
+    G.beslut = {};
   }
+  G.sess = { godk: 0, andr: 0, mak: 0, hopp: 0 };
   G.sparKo.then(() => laddaLogg(visarLang));
 }
 
@@ -826,6 +842,7 @@ function visaPost() {
   uppdatera();
   G.orig = JSON.stringify(lasFalt());
   $('gPanel').scrollTop = 0;
+  requestAnimationFrame(() => ['gKommentar', 'gBeskrivning'].forEach(vaxa));
   visaBilder(p);
   forladda(G.poster[G.i + 1]);
   const yta = $('gYta');
@@ -888,6 +905,11 @@ function uppdatera() {
 ['gDatum', 'gSaljare', 'gBrutto', 'gValuta', 'gBeloppSek', 'gMomstyp', 'gM25', 'gM12', 'gM6', 'gDeltagare', 'gSyfte', 'gBeskrivning', 'gMomsreg', 'gUtlagg']
   .forEach(id => { $(id).addEventListener('input', uppdatera); $(id).addEventListener('change', uppdatera); });
 
+// Kommentar och beskrivning växer med texten.
+function vaxa(id) { const t = $(id); t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; }
+['gKommentar', 'gBeskrivning'].forEach(id => $(id).addEventListener('input', () => vaxa(id)));
+$('gFler').addEventListener('click', () => requestAnimationFrame(() => ['gKommentar', 'gBeskrivning'].forEach(vaxa)));
+
 // ---------- Projekt: autofyll ----------
 let forslag = [], forslagVal = -1;
 const projNyckel = s => String(s).toLowerCase().replace(/[^a-z0-9åäöæøü]/g, '');
@@ -942,12 +964,12 @@ function forladda(p) {
 function visaBilder(p) {
   const yta = $('gBild');
   yta.innerHTML = '';
-  const rutor = [{ fileId: p.fileId, vernr: p.vernr, etikett: p.dubblett ? 'DET HÄR · ' + p.vernr : '' }];
+  const rutor = [{ fileId: p.fileId, vernr: p.vernr, ny: true, etikett: p.dubblett ? 'NY · ' + p.vernr : '' }];
   if (p.dubblett) rutor.push({ fileId: p.dubblett.fileId, vernr: p.dubblett.vernr, etikett: 'TIDIGARE · ' + p.dubblett.vernr });
   rutor.forEach(rr => {
     const ruta = document.createElement('div');
-    ruta.className = 'gruta';
-    if (rr.etikett) { const e = document.createElement('span'); e.className = 'getikett'; e.textContent = rr.etikett; ruta.append(e); }
+    ruta.className = 'gruta' + (p.dubblett ? ' dubb' : '');
+    if (rr.etikett) { const e = document.createElement('span'); e.className = 'getikett' + (rr.ny ? ' ny' : ''); e.textContent = rr.etikett; ruta.append(e); }
     const laddar = document.createElement('div'); laddar.innerHTML = laddring('');
     ruta.append(laddar);
     yta.append(ruta);
@@ -955,6 +977,7 @@ function visaBilder(p) {
       if (aktuell() !== p) return;
       laddar.remove();
       const img = document.createElement('img');
+      if (p.dubblett && rr.ny) img.className = 'ny';
       img.src = 'data:' + r.mimeType + ';base64,' + r.data;
       img.onclick = () => visaBild(rr.fileId, rr.vernr, rr.vernr, hamtaBildData(rr.fileId));
       ruta.append(img);
@@ -964,14 +987,11 @@ function visaBilder(p) {
     const t = document.createElement('span'); t.className = 'gtryck'; t.textContent = 'Tryck för helskärm'; yta.append(t);
   }
   if (p.status === 'Avvisad – fyll i') {
-    const rad = document.createElement('div');
-    rad.className = 'gnybild';
-    rad.innerHTML = '<span>Oläslig bild</span>';
     const b = document.createElement('button');
+    b.className = 'gnybild glas';
     b.innerHTML = $('kameraIkon').innerHTML + 'Ta ny bild';
     b.onclick = () => startaErsatt(p);
-    rad.append(b);
-    yta.append(rad);
+    yta.append(b);
   }
 }
 
@@ -979,6 +999,7 @@ function visaBilder(p) {
 function startaErsatt(p) {
   ersattPost = p;
   ersattBild = null;
+  document.body.classList.add('ersatt');
   history.pushState({ vy: 'ersatt' }, '');
   $('granskvy').classList.add('dold');
   visaVy('kameravy');
@@ -990,6 +1011,7 @@ function startaErsatt(p) {
 async function avslutaErsatt() {
   const p = ersattPost, fil = ersattBild;
   ersattPost = null; ersattBild = null;
+  document.body.classList.remove('ersatt');
   stoppaKamera();
   visaVy('listvy');
   visaStatus('Rikta kameran mot kvittot', '');
@@ -1034,6 +1056,8 @@ function beslut(typ, orsak) {
   const andrad = JSON.stringify(falt) !== G.orig;
   if (typ === 'godkann') { G.sess.godk++; if (andrad) G.sess.andr++; } else G.sess.mak++;
   if (typ === 'makulera') G.poster.forEach(q => { if (q.dubblett && q.dubblett.vernr === p.vernr) delete q.dubblett; });
+  G.beslut = G.beslut || {};
+  G.beslut[p.vernr] = typ === 'godkann' ? 'Godkänd' : 'Makulerad';
   if (falt.projekt && G.projekt.indexOf(falt.projekt) < 0) { G.projekt.push(falt.projekt); G.projekt.sort(); }
   delete p.fel;
   const sess = G.sess;
@@ -1046,6 +1070,7 @@ function beslut(typ, orsak) {
     })
     .catch(e => {
       if (typ === 'godkann') { sess.godk--; if (andrad) sess.andr--; } else sess.mak--;
+      if (G.beslut) delete G.beslut[p.vernr];
       Object.assign(p, falt, { fel: e.message });
       G.poster.push(p);
       visaFel(p.vernr + ' sparades inte: ' + e.message + ' Det ligger kvar i högen.');

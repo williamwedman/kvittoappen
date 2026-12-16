@@ -1,6 +1,7 @@
 /*
   Kvittoappen – dator.js (datorsidan)
-  VERSION 5.05
+  VERSION 5.06
+  5.06 – Dubbletter: NY (orange ram) och TIDIGARE ovanför bilderna.
   5.05 – Granskning: "Kvitto 3 av 10" överst. Inklistrade skärmdumpar sparas bara lokalt om de inte
          kunde sparas i Drive (ingen spara-ruta i onödan).
   5.04 – Utländsk valuta: brutto och valuta låsta som på kvittot ("ändra" låser upp), markören
@@ -24,7 +25,7 @@
          Senaste anpassar antalet rader efter fönstret, bläddras med pilar och uppdateras varje minut.
          Bildvisare för bilder och pdf. Samma inloggning som telefonappen.
 */
-const VERSION = '5.05';
+const VERSION = '5.06';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000;   // längsta sida i pixlar på bilder som skickas
@@ -793,12 +794,12 @@ function visaBilder(p) {
   const yta = $('gBild');
   yta.innerHTML = '';
   if (p.status === 'Avvisad – fyll i') yta.append(nyBildRad());
-  const rutor = [{ fileId: p.fileId, etikett: p.dubblett ? 'Det här · ' + p.vernr + ' · ' + (p.kalla || '') : '' }];
-  if (p.dubblett) rutor.push({ fileId: p.dubblett.fileId, etikett: 'Tidigare · ' + p.dubblett.vernr + ' · ' + (p.dubblett.kalla || '') });
+  const rutor = [{ fileId: p.fileId, ny: true, etikett: p.dubblett ? 'NY · ' + p.vernr + ' · ' + (p.kalla || '') : '' }];
+  if (p.dubblett) rutor.push({ fileId: p.dubblett.fileId, etikett: 'TIDIGARE · ' + p.dubblett.vernr + ' · ' + (p.dubblett.status || '').toLowerCase() });
   rutor.forEach(rr => {
     const ruta = document.createElement('div');
     ruta.className = 'gruta';
-    if (rr.etikett) { const e = document.createElement('span'); e.className = 'getikett'; e.textContent = rr.etikett; ruta.append(e); }
+    if (rr.etikett) { const e = document.createElement('span'); e.className = 'getikett' + (rr.ny ? ' ny' : ''); e.textContent = rr.etikett; ruta.append(e); }
     const laddar = document.createElement('div'); laddar.innerHTML = laddring('Hämtar bilden…');
     ruta.append(laddar);
     yta.append(ruta);
@@ -809,9 +810,10 @@ function visaBilder(p) {
         const bytes = Uint8Array.from(atob(r.data), c => c.charCodeAt(0));
         const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
         G.pdfUrlar.push(url);
-        const f = document.createElement('iframe'); f.src = url + '#view=FitH'; ruta.append(f);
+        const f = document.createElement('iframe'); f.src = url + '#view=FitH'; if (p.dubblett && rr.ny) f.className = 'ny'; ruta.append(f);
       } else {
         const img = document.createElement('img'); img.src = 'data:' + r.mimeType + ';base64,' + r.data;
+        if (p.dubblett && rr.ny) img.className = 'ny';
         img.onclick = () => zooma(img.src);
         ruta.append(img);
       }
