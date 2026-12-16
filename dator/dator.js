@@ -1,6 +1,8 @@
 /*
   Kvittoappen – dator.js (datorsidan)
-  VERSION 5.03
+  VERSION 5.04
+  5.04 – Utländsk valuta: brutto och valuta låsta som på kvittot ("ändra" låser upp), markören
+         i Belopp SEK. Enter på "Högen är tom" går tillbaka till Kvittologg.
   5.03 – Granskning: belopp godtas med kr, SEK och €. Valuta med förslag (SEK, EUR, USD, GBP, NOK).
          Egen autofyll för projekt: hittar befintliga projekt oavsett ordningen på orden, Enter eller
          Tab fyller i, "Nytt projekt" visas när inget matchar. Avvisade kvitton kan få en ny bild
@@ -20,7 +22,7 @@
          Senaste anpassar antalet rader efter fönstret, bläddras med pilar och uppdateras varje minut.
          Bildvisare för bilder och pdf. Samma inloggning som telefonappen.
 */
-const VERSION = '5.03';
+const VERSION = '5.04';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000;   // längsta sida i pixlar på bilder som skickas
@@ -629,9 +631,14 @@ function visaPost() {
   $('gBehall').classList.toggle('dold', !p.dubblett);
   $('gGodkann').innerHTML = (p.dubblett ? 'Makulera den här' : 'Godkänn') + ' <kbd>Enter</kbd>';
 
+  // Utländsk valuta: brutto och valuta ligger kvar som på kvittot, bara beloppet i SEK fylls i.
+  const utlandsk = !!p.valuta && p.valuta.toUpperCase() !== 'SEK' && p.brutto !== null;
+  $('gBrutto').readOnly = utlandsk; $('gValuta').readOnly = utlandsk;
+  $('gLasUpp').classList.toggle('dold', !utlandsk);
   ritaKonto2();
   uppdatera();
   G.orig = JSON.stringify(lasFalt());
+  if (utlandsk) setTimeout(() => { if (aktuell() === p) $('gBeloppSek').focus(); }, 250);
   visaBilder(p);
   forladda(G.poster[G.i + 1]);
   const yta = $('gYta');
@@ -673,7 +680,7 @@ function uppdatera() {
   $('gReprRad').classList.toggle('dold', f.kategori !== 'Representation');
   $('gUtlaggRad').classList.toggle('dold', f.betalsatt !== 'Privat');
   $('gUtlaggText').textContent = 'Bocka i när du fört över ' + (sek ? fmt(brutto) + ' kr' : 'beloppet') + ' från företagskontot till dig själv.';
-  $('gBruttoEtikett').textContent = sek ? 'Brutto' : 'Brutto (' + f.valuta + ')';
+  $('gBruttoEtikett').textContent = sek ? 'Brutto' : 'Brutto (' + f.valuta + ')' + ($('gBrutto').readOnly ? ' · från kvittot' : '');
 
   const saknas = [];
   const krav = (id, villkor, namn) => { $(id).classList.toggle('mark', villkor); if (villkor) saknas.push(namn); };
@@ -694,6 +701,10 @@ function uppdatera() {
 }
 ['gDatum', 'gSaljare', 'gBrutto', 'gValuta', 'gBeloppSek', 'gMomstyp', 'gM25', 'gM12', 'gM6', 'gDeltagare', 'gSyfte', 'gBeskrivning', 'gMomsreg', 'gUtlagg']
   .forEach(id => { $(id).addEventListener('input', uppdatera); $(id).addEventListener('change', uppdatera); });
+$('gLasUpp').onclick = () => {
+  $('gBrutto').readOnly = false; $('gValuta').readOnly = false;
+  $('gLasUpp').classList.add('dold'); uppdatera(); $('gBrutto').focus();
+};
 $('gMomsVisa').onclick = () => $('gMomsRad').classList.toggle('dold');
 
 // ---------- Autofyll för projekt ----------
@@ -976,7 +987,10 @@ document.addEventListener('keydown', e => {
   const iFalt = ['INPUT', 'SELECT', 'TEXTAREA'].indexOf(document.activeElement.tagName) >= 0;
   const makulerar = !$('gMakRad').classList.contains('dold');
   if (e.key === 'Escape') { e.preventDefault(); if (makulerar) avbrytMakulera(); else stangGranskning(); return; }
-  if ($('gYta').classList.contains('dold')) return;
+  if ($('gYta').classList.contains('dold')) {
+    if (e.key === 'Enter' && !$('gKlar').classList.contains('dold')) { e.preventDefault(); stangGranskning(); }
+    return;
+  }
   if (e.key === 'Enter' && !e.shiftKey) {
     const knapp = document.activeElement;
     if (knapp.tagName === 'BUTTON' && $('granskvy').contains(knapp) && knapp !== $('gGodkann')) return;

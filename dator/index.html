@@ -1,7 +1,9 @@
 <!DOCTYPE html>
 <!--
   Kvittoappen – dator/index.html (datorsidan)
-  VERSION 5.03
+  VERSION 5.04
+  5.04 – Valuta utan förslagslista. Vid utländsk valuta är brutto och valuta låsta (från kvittot,
+         kan låsas upp med "ändra") och markören står i Belopp SEK.
   5.03 – Granskning: valuta med förslag, egen autofyll för projekt, beskrivning och momsreg.nr
          alltid synliga, texten om vad som saknas bredvid Godkänn, laddningsanimation, ny bild till
          avvisade kvitton (dra och släpp, välj fil eller klistra in).
@@ -163,6 +165,7 @@
     .gin:focus { border-color: rgba(245,245,229,.45); }
     .gin.mark { border-color: var(--orange); background: rgba(243,142,48,.08); }
     .gin:disabled { opacity: .5; }
+    .gin[readonly] { background: transparent; border-style: dashed; }
     .gin::placeholder { color: rgba(245,245,229,.32); }
     select.gin { appearance: none; background-image: linear-gradient(45deg, transparent 50%, #F5F5E5 50%), linear-gradient(135deg, #F5F5E5 50%, transparent 50%);
                  background-position: calc(100% - 18px) 17px, calc(100% - 13px) 17px; background-size: 5px 5px; background-repeat: no-repeat; }
@@ -288,7 +291,7 @@
           <label class="gf">Konto<span class="gkontorad"><span id="gKonto" class="gseg"><button data-v="Privat">Privat</button><button data-v="Företag">Företag</button></span><span id="gBetalning" class="gliten"></span></span></label>
           <label id="gUtlaggRad" class="gutlagg dold"><input id="gUtlagg" type="checkbox"><span><b style="color:#F5F5E5">Utlägg reglerat</b><br><span id="gUtlaggText" class="gliten"></span></span></label>
           <div class="grad2"><label class="gf">Datum<input id="gDatum" class="gin" placeholder="ÅÅÅÅ-MM-DD"></label><label class="gf">Säljare<input id="gSaljare" class="gin"></label></div>
-          <div class="grad3"><label class="gf"><span id="gBruttoEtikett">Brutto</span><input id="gBrutto" class="gin" inputmode="decimal"></label><label class="gf">Valuta<input id="gValuta" class="gin" maxlength="3" list="gValutor"><datalist id="gValutor"><option>SEK</option><option>EUR</option><option>USD</option><option>GBP</option><option>NOK</option></datalist></label><label class="gf">Belopp SEK<input id="gBeloppSek" class="gin" inputmode="decimal" placeholder="enligt kontoutdraget"></label></div>
+          <div class="grad3"><label class="gf"><span><span id="gBruttoEtikett">Brutto</span> <button id="gLasUpp" type="button" class="glank dold" style="font-size:11px;text-transform:none;letter-spacing:0">ändra</button></span><input id="gBrutto" class="gin" inputmode="decimal"></label><label class="gf">Valuta<input id="gValuta" class="gin" maxlength="3"></label><label class="gf">Belopp SEK<input id="gBeloppSek" class="gin" inputmode="decimal" placeholder="enligt kontoutdraget"></label></div>
           <div class="grad2"><label class="gf">Momstyp<select id="gMomstyp" class="gin"></select></label><label class="gf gproj">Projekt / kund<input id="gProjekt" class="gin" placeholder="Välj eller skriv…" autocomplete="off"><div id="gForslag" class="gforslag dold"></div></label></div>
           <span class="gliten"><span id="gMomsText"></span> · <button id="gMomsVisa" class="glank" type="button">Visa momssatser</button></span>
           <div id="gMomsRad" class="grad3 dold"><label class="gf">Moms 25 %<input id="gM25" class="gin" inputmode="decimal"></label><label class="gf">Moms 12 %<input id="gM12" class="gin" inputmode="decimal"></label><label class="gf">Moms 6 %<input id="gM6" class="gin" inputmode="decimal"></label></div>
