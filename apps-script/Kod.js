@@ -1,8 +1,14 @@
 /**
  * Kvittoappen – Kod.gs
- * VERSION 4.02  (heltal = etapp, decimaler = löpnummer inom etappen)
+ * VERSION 5.01  (heltal = etapp, decimaler = löpnummer inom etappen)
  *
  * Ändringar
+ * 5.01   – Etapp 5 (granskning), första steget: ny kolumnordning i arket. Viktigast först
+ *          (ver.nr, datum, säljare, belopp, status, granskad, källa), beskrivning, betalsätt och
+ *          projekt längre åt höger. Ny kolumn "Betalning" (t.ex. kort ****5763, Swish, Klarna)
+ *          i stället för "Betalning: …" i kommentaren.
+ *        – Ett tomt ark får rätt rubriker, listor och format automatiskt vid första kvittot.
+ *          "Installera / uppdatera arket" rensar gamla listor och format innan de sätts om.
  * 4.02   – Säljarnamn: om säljaren redan finns i arket med nästan samma namn (skillnad bara i stora
  *          och små bokstäver, mellanslag eller tecken, t.ex. Netonnet/NetOnNet) används den stavning
  *          som redan finns (den vanligaste). Gäller alla källor. Kostar inga tokens.
@@ -65,7 +71,7 @@
  *   MEJL_MINUTER       – valfri, 1, 5, 10, 15 eller 30 (standard 1). Kör "Starta mejlhämtning" efter ändring.
  */
 
-const VERSION = '4.02';
+const VERSION = '5.01';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const NYCKEL_DAGAR = 90;
 const FLIK = 'Kvitton';
@@ -82,12 +88,14 @@ const BETALSATT = ['Företag', 'Privat'];
 const STATUSAR = ['Ej granskad', 'Godkänd', 'Avvisad – fyll i', 'Makulerad'];
 const KALLOR = ['Kamera', 'Galleri', 'Dator', 'Mejl', 'Arket'];
 
+// Ordningen bestämmer kolumnerna i arket. Koden hittar kolumnerna via namnen, så ordningen
+// kan ändras här (Ver.nr måste ligga först). Kör sedan "Installera / uppdatera arket".
 const KOLUMNER = [
-  'Ver.nr', 'Datum', 'Säljare', 'Momsreg.nr', 'Beskrivning',
-  'Netto', 'Moms 25%', 'Moms 12%', 'Moms 6%', 'Moms totalt', 'Brutto',
-  'Valuta', 'Belopp SEK', 'Momstyp', 'Kategori', 'Betalsätt', 'Utlägg reglerat',
-  'Projekt/kund', 'Privatköp', 'Repr. deltagare', 'Repr. syfte',
-  'Kommentar', 'Att kontrollera', 'Fil', 'Inläst', 'Modell', 'Status', 'Granskad', 'Källa'
+  'Ver.nr', 'Datum', 'Säljare', 'Brutto', 'Valuta', 'Belopp SEK',
+  'Status', 'Granskad', 'Källa', 'Att kontrollera', 'Kommentar',
+  'Kategori', 'Momstyp', 'Netto', 'Moms 25%', 'Moms 12%', 'Moms 6%', 'Moms totalt',
+  'Betalsätt', 'Betalning', 'Utlägg reglerat', 'Projekt/kund', 'Privatköp', 'Repr. deltagare', 'Repr. syfte',
+  'Beskrivning', 'Momsreg.nr', 'Fil', 'Inläst', 'Modell'
 ];
 const BELOPPSKOLUMNER = ['Netto', 'Moms 25%', 'Moms 12%', 'Moms 6%', 'Moms totalt', 'Brutto', 'Belopp SEK'];
 
@@ -187,10 +195,26 @@ function hamtaVersion() {
 // ---------- Installation ----------
 
 function installera() {
-  const blad = hamtaBlad();
+  formatera(hamtaBlad(true));
+  kvittomapp();
+  const nyckel = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY');
+  SpreadsheetApp.getUi().alert(nyckel
+    ? 'Arket är klart. Mappen "Kvitton" finns i Min enhet och kan flyttas vart du vill.'
+    : 'Arket är klart, men API-nyckeln saknas. Lägg till ANTHROPIC_API_KEY under Projektinställningar › Skriptegenskaper.');
+}
+
+// Rubriker, listor och format. Gamla listor och format rensas först, så att de inte ligger kvar
+// i fel kolumn när ordningen ändrats.
+function formatera(blad) {
+  if (blad.getMaxColumns() < KOLUMNER.length) {
+    blad.insertColumnsAfter(blad.getMaxColumns(), KOLUMNER.length - blad.getMaxColumns());
+  }
   const antal = blad.getMaxRows() - 1;
+  const bredd = blad.getMaxColumns();
   const kol = namn => KOLUMNER.indexOf(namn) + 1;
 
+  blad.getRange(1, 1, 1, bredd).clearContent().setFontWeight('normal').setBackground(null);
+  blad.getRange(2, 1, antal, bredd).clearDataValidations().clearFormat();
   blad.getRange(1, 1, 1, KOLUMNER.length).setValues([KOLUMNER])
     .setFontWeight('bold').setBackground('#eeeeee');
   blad.setFrozenRows(1);
@@ -201,18 +225,13 @@ function installera() {
   lista('Kategori', KATEGORIER);
   lista('Betalsätt', BETALSATT);
   lista('Status', STATUSAR);
+  lista('Källa', KALLOR);
 
   BELOPPSKOLUMNER.forEach(n => blad.getRange(2, kol(n), antal, 1).setNumberFormat('#,##0.00'));
   blad.getRange(2, kol('Datum'), antal, 1).setNumberFormat('yyyy-mm-dd');
   blad.getRange(2, kol('Granskad'), antal, 1).setNumberFormat('yyyy-mm-dd');
   blad.getRange(2, kol('Inläst'), antal, 1).setNumberFormat('yyyy-mm-dd hh:mm');
   ['Ver.nr', 'Momsreg.nr'].forEach(n => blad.getRange(2, kol(n), antal, 1).setNumberFormat('@'));
-
-  kvittomapp();
-  const nyckel = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY');
-  SpreadsheetApp.getUi().alert(nyckel
-    ? 'Arket är klart. Mappen "Kvitton" finns i Min enhet och kan flyttas vart du vill.'
-    : 'Arket är klart, men API-nyckeln saknas. Lägg till ANTHROPIC_API_KEY under Projektinställningar › Skriptegenskaper.');
 }
 
 // ---------- Huvudflöde (anropas från sidopanelen) ----------
@@ -611,27 +630,26 @@ function kontrolleraDagsgrans(props) {
 
 // ---------- Ark och Drive ----------
 
-function hamtaBlad() {
+function hamtaBlad(utanKontroll) {
   const ss = SpreadsheetApp.getActive();
   let blad = ss.getSheetByName(FLIK);
   if (!blad) {
     blad = ss.getSheets()[0];
     blad.setName(FLIK);
   }
-  sakerstallKolumner(blad);
+  if (!utanKontroll) sakerstallKolumner(blad);
   return blad;
 }
 
-// Lägger till kolumner som tillkommit i senare versioner (t.ex. Källa) i ett befintligt ark.
+// Ser till att rubrikraden stämmer med KOLUMNER. Ett ark utan kvitton formateras om automatiskt.
+// Finns det redan kvitton i ett ark med annan ordning ändras inget (det skulle flytta data fel).
 function sakerstallKolumner(blad) {
-  if (blad.getMaxColumns() < KOLUMNER.length) {
-    blad.insertColumnsAfter(blad.getMaxColumns(), KOLUMNER.length - blad.getMaxColumns());
-  }
-  const sista = KOLUMNER.length;
-  const cell = blad.getRange(1, sista);
-  if (cell.getValue() !== KOLUMNER[sista - 1]) {
-    cell.setValue(KOLUMNER[sista - 1]).setFontWeight('bold').setBackground('#eeeeee');
-  }
+  const bredd = Math.max(blad.getMaxColumns(), KOLUMNER.length);
+  if (blad.getMaxColumns() < bredd) blad.insertColumnsAfter(blad.getMaxColumns(), bredd - blad.getMaxColumns());
+  const rubriker = blad.getRange(1, 1, 1, KOLUMNER.length).getDisplayValues()[0];
+  if (rubriker.join('|') === KOLUMNER.join('|')) return;
+  if (sistaRad(blad) < 2) { formatera(blad); return; }
+  throw new Error('Arkets kolumner stämmer inte med skriptet (version ' + VERSION + '). Töm arket eller flytta kolumnerna för hand.');
 }
 
 function sistaRad(blad) {
@@ -707,8 +725,7 @@ function skrivRad(blad, vernr, t, fil, sparad, modell, kontroller, extra) {
   if (rad < 2) rad = 2;
   if (rad > blad.getMaxRows()) blad.insertRowsAfter(blad.getMaxRows(), 100);
 
-  const kommentar = [extra.kommentar || t.kommentar, t.betalning_pa_kvittot ? 'Betalning: ' + t.betalning_pa_kvittot : '']
-    .filter(Boolean).join(' · ');
+  const kommentar = extra.kommentar || t.kommentar || '';
   const b = n => (extra.tommaBelopp && !n) ? '' : n;
   const v = {
     'Ver.nr': vernr,
@@ -727,6 +744,7 @@ function skrivRad(blad, vernr, t, fil, sparad, modell, kontroller, extra) {
     'Momstyp': t.momstyp || '',
     'Kategori': t.kategori || '',
     'Betalsätt': fil.betalsatt || '',
+    'Betalning': t.betalning_pa_kvittot || '',
     'Utlägg reglerat': false,
     'Projekt/kund': fil.projekt || '',
     'Privatköp': !!t.privatkop,
