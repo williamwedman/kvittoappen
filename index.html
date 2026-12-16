@@ -1,7 +1,10 @@
 <!DOCTYPE html>
 <!--
   Kvittoappen – index.html (telefonappen)
-  VERSION 2.008
+  VERSION 2.009
+  2.009 – Ny ikon (förslag 4) i hög upplösning. Egen laddningsskärm med ring som fylls i orange
+          tills kameran är klar. Bildvisaren: hela kvittot centrerat, nyp/dubbeltryck för zoom,
+          svep ner för att stänga, Stäng-knappen i samma storlek som Tillbaka till kameran.
   2.008 – Ny ikon. Inloggningsuppgifterna låsta mot botten. Bannern reagerar inte på tryck.
   2.007 – Ny design (förslag B och Kvittologg): glasknappar, centrerad genomskinlig banner,
           kontoval Privat / – / Företag i kameravyn, Kvittologg med granskningsplatshållare,
@@ -96,12 +99,27 @@
                 display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 16px; font-weight: 700;
                 background: var(--beige); color: var(--mork); box-shadow: 0 6px 24px rgba(0,0,0,.35); z-index: 5; }
 
+    /* ---------- Laddningsskärm ---------- */
+    #laddare { position: fixed; inset: 0; background: #2f2f2f; z-index: 50; display: flex; align-items: center; justify-content: center;
+               transition: opacity .35s; }
+    #laddare.borta { opacity: 0; pointer-events: none; }
+    #laddare svg { width: 56vw; max-width: 260px; height: auto; }
+    @keyframes fyll { 0% { stroke-dashoffset: 942.5; } 70% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: 0; } }
+    .framsteg { animation: fyll 1.6s cubic-bezier(.45,.05,.35,1) infinite; }
+
     /* ---------- Bildvisare ---------- */
-    #visare { position: fixed; inset: 0; background: #151515; z-index: 20; display: flex; flex-direction: column; }
-    #visare .yta { flex: 1; overflow: auto; display: flex; align-items: center; justify-content: center; padding: calc(20px + env(safe-area-inset-top)) 12px 12px; }
-    #visare img { max-width: 100%; height: auto; border-radius: 8px; }
-    #visareText { font-size: 14px; color: rgba(245,245,229,.7); text-align: center; padding: 20px; }
-    #stang { margin: 0 20px calc(26px + env(safe-area-inset-bottom)); height: 56px; border-radius: 28px; background: var(--beige); color: var(--mork); font-weight: 700; font-size: 16px; }
+    #visare { position: fixed; inset: 0; background: #151515; z-index: 20; }
+    #visareRubrik { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: 20px; right: 20px; text-align: center;
+                    font-size: 13px; color: rgba(245,245,229,.55); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #visare .yta { position: absolute; top: calc(42px + env(safe-area-inset-top)); left: 16px; right: 16px; bottom: calc(106px + env(safe-area-inset-bottom));
+                   display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: none; }
+    #visareBild { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.5);
+                  transform-origin: center center; will-change: transform; user-select: none; -webkit-user-drag: none; }
+    #visareLaddar { display: flex; flex-direction: column; align-items: center; gap: 16px; font-size: 13px; color: rgba(245,245,229,.55); text-align: center; padding: 20px; }
+    #visareLaddar svg { width: 120px; height: 120px; }
+    #stang { position: absolute; left: 20px; right: 20px; bottom: calc(26px + env(safe-area-inset-bottom)); height: 60px; border-radius: 30px;
+             display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 16px; font-weight: 700;
+             background: var(--beige); color: var(--mork); box-shadow: 0 6px 24px rgba(0,0,0,.35); }
 
     /* ---------- Inloggning ---------- */
     #inloggningsvy { min-height: 100%; display: flex; flex-direction: column; justify-content: center; padding: 30px 24px; text-align: center; }
@@ -174,10 +192,31 @@
     </button>
   </div>
 
+  <!-- Laddningsskärm (ser ut som Androids startskärm, men med animation) -->
+  <div id="laddare"><svg viewBox="0 0 512 512"><circle cx="256" cy="256" r="256" fill="#3A3A3A"/>
+        <g transform="translate(256 256) scale(1.08) translate(-256 -256)">
+          <circle cx="256" cy="256" r="150" fill="none" stroke="rgba(245,245,229,.22)" stroke-width="20"/>
+          <circle class="framsteg" cx="256" cy="256" r="150" fill="none" stroke="#F38E30" stroke-width="20" stroke-linecap="round"
+                  stroke-dasharray="942.5" stroke-dashoffset="942.5" transform="rotate(-90 256 256)"/>
+          <path d="M206 170H306V336L296 322L286 336L276 322L266 336L256 322L246 336L236 322L226 336L216 322L206 336Z" fill="#F5F5E5"/>
+          <g stroke-linecap="round" stroke-width="11"><path d="M225 208H286" stroke="#3A3A3A"/><path d="M225 238H266" stroke="#3A3A3A"/><path d="M225 290H286" stroke="#F38E30"/></g>
+        </g></svg></div>
+
   <!-- Bildvisare -->
   <div id="visare" class="dold">
-    <div class="yta"><img id="visareBild" alt=""><div id="visareText"></div></div>
-    <button id="stang">Stäng</button>
+    <div id="visareRubrik"></div>
+    <div class="yta">
+      <img id="visareBild" alt="" draggable="false">
+      <div id="visareLaddar"><svg viewBox="0 0 512 512">
+        <g transform="translate(256 256) scale(1.08) translate(-256 -256)">
+          <circle cx="256" cy="256" r="150" fill="none" stroke="rgba(245,245,229,.22)" stroke-width="20"/>
+          <circle class="framsteg" cx="256" cy="256" r="150" fill="none" stroke="#F38E30" stroke-width="20" stroke-linecap="round"
+                  stroke-dasharray="942.5" stroke-dashoffset="942.5" transform="rotate(-90 256 256)"/>
+          <path d="M206 170H306V336L296 322L286 336L276 322L266 336L256 322L246 336L236 322L226 336L216 322L206 336Z" fill="#F5F5E5"/>
+          <g stroke-linecap="round" stroke-width="11"><path d="M225 208H286" stroke="#3A3A3A"/><path d="M225 238H266" stroke="#3A3A3A"/><path d="M225 290H286" stroke="#F38E30"/></g>
+        </g></svg><span id="visareText"></span></div>
+    </div>
+    <button id="stang"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>Stäng</button>
   </div>
 
   <script src="app.js"></script>
