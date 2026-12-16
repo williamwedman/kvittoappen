@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<!--
+  Kvittoappen – Uppladdning.html
+  VERSION 2.007
+  2.007 – Betalsätt: bara Företag och Privat.
+  1.004 – Visar skriptets versionsnummer högst upp i panelen.
+  1.001 – Första versionen: dra-och-släpp, komprimering av bilder, kö.
+-->
+<html>
+<head>
+  <base target="_top">
+  <style>
+    body { font-family: Arial, sans-serif; font-size: 13px; margin: 12px; color: #222; }
+    label { display: block; margin-top: 10px; font-weight: bold; }
+    input[type=text], select { width: 100%; box-sizing: border-box; padding: 5px; margin-top: 3px; }
+    #zon { border: 2px dashed #999; border-radius: 8px; padding: 30px 10px; text-align: center;
+           cursor: pointer; margin: 14px 0; line-height: 1.5; }
+    #zon.over { border-color: #1a73e8; background: #e8f0fe; }
+    .rad { padding: 7px 0; border-bottom: 1px solid #eee; word-break: break-word; }
+    .ok { color: #188038; }
+    .kontroll { color: #b06000; }
+    .fel { color: #c5221f; }
+  </style>
+</head>
+<body>
+  <div id="version" style="color:#888;font-size:11px">Skriptversion …</div>
+  <label for="projekt">Projekt/kund (valfritt)</label>
+  <input id="projekt" type="text" placeholder="Gäller alla filer du släpper nu">
+
+  <label for="betalsatt">Betalsätt</label>
+  <select id="betalsatt">
+    <option value="">Fyll i vid granskning</option>
+    <option>Företag</option>
+    <option>Privat</option>
+  </select>
+
+  <div id="zon">Släpp kvitton här<br>eller klicka för att välja<br><small>Bilder och pdf, flera åt gången</small></div>
+  <input id="val" type="file" multiple accept="image/*,application/pdf" style="display:none">
+  <div id="lista"></div>
+
+  <script>
+    const zon = document.getElementById('zon');
+    const val = document.getElementById('val');
+    const lista = document.getElementById('lista');
+    let ko = Promise.resolve();
+
+    google.script.run.withSuccessHandler(v => {
+      document.getElementById('version').textContent = 'Skriptversion ' + v;
+    }).hamtaVersion();
+
+    zon.addEventListener('click', () => val.click());
+    val.addEventListener('change', () => { hantera(val.files); val.value = ''; });
+    ['dragenter', 'dragover'].forEach(e => zon.addEventListener(e, ev => { ev.preventDefault(); zon.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach(e => zon.addEventListener(e, ev => { ev.preventDefault(); zon.classList.remove('over'); }));
+    zon.addEventListener('drop', ev => hantera(ev.dataTransfer.files));
+
+    function hantera(filer) {
+      Array.from(filer).forEach(f => {
+        const rad = document.createElement('div');
+        rad.className = 'rad';
+        rad.textContent = f.name + ' – väntar…';
+        lista.prepend(rad);
+        ko = ko.then(() => skicka(f, rad));
+      });
+    }
+
+    async function skicka(f, rad) {
+      try {
+        rad.textContent = f.name + ' – läser in…';
+        const fil = await forbered(f);
+        fil.projekt = document.getElementById('projekt').value.trim();
+        fil.betalsatt = document.getElementById('betalsatt').value;
+        rad.textContent = f.name + ' – Claude tolkar…';
+        const svar = await new Promise((ok, fel) =>
+          google.script.run.withSuccessHandler(ok).withFailureHandler(fel).behandlaKvitto(fil));
+        rad.className = 'rad ' + (svar.att_kontrollera ? 'kontroll' : 'ok');
+        rad.textContent = svar.vernr + '  ' + svar.saljare + '  ' + belopp(svar.brutto) + ' ' + svar.valuta
+          + (svar.att_kontrollera ? '  – kontrollera: ' + svar.att_kontrollera : '');
+      } catch (e) {
+        rad.className = 'rad fel';
+        rad.textContent = f.name + ' – fel: ' + (e && e.message ? e.message : e);
+      }
+    }
+
+    async function forbered(f) {
+      if (f.type === 'application/pdf') {
+        if (f.size > 20e6) throw new Error('pdf-filen är för stor (max 20 MB)');
+        return { namn: f.name, mimeType: f.type, data: await base64(f) };
+      }
+      if (!f.type.startsWith('image/')) throw new Error('bara bilder och pdf stöds');
+      const bild = await createImageBitmap(f);
+      const skala = Math.min(1, 2000 / Math.max(bild.width, bild.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bild.width * skala);
+      c.height = Math.round(bild.height * skala);
+      c.getContext('2d').drawImage(bild, 0, 0, c.width, c.height);
+      return { namn: f.name, mimeType: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.85).split(',')[1] };
+    }
+
+    function base64(f) {
+      return new Promise((ok, fel) => {
+        const r = new FileReader();
+        r.onload = () => ok(r.result.split(',')[1]);
+        r.onerror = fel;
+        r.readAsDataURL(f);
+      });
+    }
+
+    function belopp(n) {
+      return Number(n).toLocaleString('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+  </script>
+</body>
+</html>
