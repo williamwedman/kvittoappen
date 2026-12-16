@@ -5,7 +5,7 @@
  * Ändringar
  * 5.05   – Kvittofilerna sparas direkt i mappen Kvitton (inga år- och månadsmappar). Filnamnet börjar
  *          med ver.nr, så mappen sorteras i nummerordning. Undermapparna Avvisade och Övriga bilagor
- *          skapas automatiskt om de saknas.
+ *          skapas automatiskt om de saknas. Filnamn: ver.nr, datum, säljare (t.ex. "2026-001 2026-05-03 Klostret i Ystad.jpg").
  * 5.04   – Granskning: belopp godtas med "kr", "SEK", "€" och mellanslag.
  *        – Ny åtgärd "nytt_underlag": en ny bild till ett avvisat kvitto läses av Claude och fyller
  *          i samma rad (samma ver.nr) med status Ej granskad. Den gamla bilden ligger kvar i
@@ -908,7 +908,7 @@ function sparaFil(fil, t, vernr) {
 
   const andelser = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'application/pdf': 'pdf' };
   const andelse = andelser[fil.mimeType] || 'bin';
-  const namn = vernr + ' ' + rensa(t.saljare) + ' ' + datum + '.' + andelse;
+  const namn = vernr + ' ' + datum + ' ' + rensa(t.saljare) + '.' + andelse;
   const blob = Utilities.newBlob(Utilities.base64Decode(fil.data), fil.mimeType, namn);
   const f = Drive.Files.create({ name: namn, parents: [mapp] }, blob, { fields: 'id' });
   return { url: 'https://drive.google.com/file/d/' + f.id + '/view', namn: namn };
