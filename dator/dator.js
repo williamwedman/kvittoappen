@@ -1,6 +1,8 @@
 /*
   Kvittoappen – dator.js (datorsidan)
-  VERSION 3.01
+  VERSION 3.02
+  3.02 – Senaste: källan och beloppet ligger i fasta kolumner så att de hamnar i linje.
+         Skickas nu: sidfoten visar bara "4 av 5 skickade"; pilarna syns först när listan har fler än tre filer.
   3.01 – Första versionen. Filer dras och släpps (var som helst i fönstret), väljs med "Välj filer"
          eller klistras in med Cmd+V. Inklistrade bilder sparas först som "Skärmdump ÅÅÅÅ-MM-DD HH.MM.SS.png"
          i Hämtade filer. Varje fil får eget ver.nr och källan Dator. Kontot gäller filerna som släpps.
@@ -8,7 +10,7 @@
          Senaste anpassar antalet rader efter fönstret, bläddras med pilar och uppdateras varje minut.
          Bildvisare för bilder och pdf. Samma inloggning som telefonappen.
 */
-const VERSION = '3.01';
+const VERSION = '3.02';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000;   // längsta sida i pixlar på bilder som skickas
@@ -285,18 +287,18 @@ function ritaKo() {
 
   const fot = $('koFot');
   fot.innerHTML = '';
-  if (!ko.length) {
-    fot.textContent = klara ? klara + (klara === 1 ? ' kvitto sparat' : ' kvitton sparade') + ' – finns i Senaste'
-                            : 'Klara filer flyttas till Senaste';
-    fot.style.color = 'rgba(245,245,229,.35)';
-    return;
+  const totalt = klara + ko.length;
+  fot.style.color = ko.length ? '' : 'rgba(245,245,229,.35)';
+  const text = Object.assign(document.createElement('span'), {
+    textContent: !totalt ? 'Inga filer skickade'
+      : ko.length ? klara + ' av ' + totalt + ' skickade' : klara + (klara === 1 ? ' skickad' : ' skickade')
+  });
+  if (sidor > 1) {
+    fot.append(pilKnapp(PIL_V, koSida === 0, () => { koSida--; ritaKo(); }), text,
+               pilKnapp(PIL_H, koSida >= sidor - 1, () => { koSida++; ritaKo(); }));
+  } else {
+    fot.append(text);
   }
-  fot.style.color = '';
-  const fran = koSida * KO_RADER + 1, till = Math.min(ko.length, fran + KO_RADER - 1);
-  const text = fran + '–' + till + ' av ' + ko.length + (klara ? ' · ' + klara + ' klara' : '');
-  fot.append(pilKnapp(PIL_V, koSida === 0, () => { koSida--; ritaKo(); }),
-             Object.assign(document.createElement('span'), { textContent: text }),
-             pilKnapp(PIL_H, koSida >= sidor - 1, () => { koSida++; ritaKo(); }));
 }
 
 function koRad(p) {
@@ -455,7 +457,9 @@ function senasteRad(p) {
   if (p.kontrollera) s.title = p.kontrollera;
   t.append(b, s);
   el.append(d, t);
-  if (p.kalla) { const k = document.createElement('span'); k.className = 'kalla'; k.textContent = p.kalla; el.append(k); }
+  const plats = document.createElement('span'); plats.className = 'kallplats';
+  if (p.kalla) { const k = document.createElement('span'); k.className = 'kalla'; k.textContent = p.kalla; plats.append(k); }
+  el.append(plats);
   const sm = document.createElement('span'); sm.className = 'b'; sm.textContent = summa;
   el.append(sm);
   if (p.fileId) el.onclick = () => visaBild(p.fileId, p.vernr, rubrik);

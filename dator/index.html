@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <!--
   Kvittoappen – dator/index.html (datorsidan)
-  VERSION 3.01
+  VERSION 3.02
+  3.02 – Källa och belopp i fasta kolumner i Senaste. Kortare sidfot i Skickas nu.
   3.01 – Första versionen. Dra och släpp eller välj bilder och pdf, klistra in skärmdumpar (Cmd+V),
          kontoval Privat / – / Företag, listan "Skickas nu", Senaste med pilar och bildvisare.
 -->
@@ -59,7 +60,8 @@
     .post .t { flex: 1; min-width: 0; }
     .post b { display: block; font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .post small { display: block; font-size: 12px; color: rgba(245,245,229,.55); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .post .b { font-size: 14.5px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .post .b { font-size: 14.5px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; width: 132px; text-align: right; flex: none; }
+    .kallplats { width: 76px; flex: none; display: flex; justify-content: center; }
     .kalla { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; padding: 3px 7px; border-radius: 6px;
              background: rgba(245,245,229,.08); color: rgba(245,245,229,.6); text-transform: uppercase; }
     .bar { height: 4px; border-radius: 2px; background: rgba(245,245,229,.12); margin-top: 6px; overflow: hidden; }
