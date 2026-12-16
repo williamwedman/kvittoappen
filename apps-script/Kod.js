@@ -1,8 +1,11 @@
 /**
  * Kvittoappen – Kod.gs
- * VERSION 4.01  (heltal = etapp, decimaler = löpnummer inom etappen)
+ * VERSION 4.02  (heltal = etapp, decimaler = löpnummer inom etappen)
  *
  * Ändringar
+ * 4.02   – Säljarnamn: om säljaren redan finns i arket med nästan samma namn (skillnad bara i stora
+ *          och små bokstäver, mellanslag eller tecken, t.ex. Netonnet/NetOnNet) används den stavning
+ *          som redan finns (den vanligaste). Gäller alla källor. Kostar inga tokens.
  * 4.01   – Etapp 4 (mejl). Kvitton som vidarebefordras till redovisning@agentmail.to hämtas
  *          automatiskt (var MEJL_MINUTER:e minut, standard 1). Ett mejl = ett kvitto: alla bilagor
  *          och mejltexten läses av Claude i ett anrop, Claude pekar ut kvittot. Kvittot får ver.nr,
@@ -62,7 +65,7 @@
  *   MEJL_MINUTER       – valfri, 1, 5, 10, 15 eller 30 (standard 1). Kör "Starta mejlhämtning" efter ändring.
  */
 
-const VERSION = '4.01';
+const VERSION = '4.02';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const NYCKEL_DAGAR = 90;
 const FLIK = 'Kvitton';
@@ -265,6 +268,7 @@ function registrera(fil, t, orsak, logg, extraFiler) {
   las.waitLock(30000);
   try {
     const blad = hamtaBlad();
+    if (lastSaljare) t.saljare = befintligSaljare(blad, t.saljare);
 
     if (orsak) {
       const vernr = nastaVerNr(blad, idag().slice(0, 4));
@@ -557,6 +561,23 @@ function kontrollera(t, blad) {
   if (t.representation) lista.push('representation: fyll i deltagare och syfte');
   if (arDubblett(t, blad)) lista.push('möjlig dubblett');
   return Array.from(new Set(lista)).join(', ');
+}
+
+// Jämför säljarnamnet med arket. Namn som bara skiljer sig i stora och små bokstäver, mellanslag
+// eller tecken räknas som samma säljare, och den stavning som förekommer flest gånger används.
+function befintligSaljare(blad, namn) {
+  const nyckel = s => String(s).toLowerCase().normalize('NFC').replace(/[^a-z0-9åäöæøü]/g, '');
+  const sok = nyckel(namn);
+  if (!sok) return namn;
+  const sista = sistaRad(blad);
+  if (sista < 2) return namn;
+  const antal = {};
+  blad.getRange(2, KOLUMNER.indexOf('Säljare') + 1, sista - 1, 1).getDisplayValues().forEach(r => {
+    const v = String(r[0]).trim();
+    if (v && v !== 'Okänd' && nyckel(v) === sok) antal[v] = (antal[v] || 0) + 1;
+  });
+  const kandidater = Object.keys(antal).sort((a, b) => antal[b] - antal[a]);
+  return kandidater.length ? kandidater[0] : namn;
 }
 
 function arDubblett(t, blad) {
