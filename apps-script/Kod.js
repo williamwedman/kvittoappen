@@ -1,8 +1,9 @@
 /**
  * Kvittoappen – Kod.gs
- * VERSION 5.02  (heltal = etapp, decimaler = löpnummer inom etappen)
+ * VERSION 5.03  (heltal = etapp, decimaler = löpnummer inom etappen)
  *
  * Ändringar
+ * 5.03   – Granskning: bara det senare av två liknande kvitton flaggas som möjlig dubblett.
  * 5.02   – Granskning: åtgärden "granska" ger alla kvitton med status Ej granskad eller
  *          Avvisad – fyll i (äldst först) med möjliga dubbletter och förslag på projekt.
  *          Åtgärden "granska_spara" skriver ändrade fält och sätter Godkänd eller Makulerad
@@ -76,7 +77,7 @@
  *   MEJL_MINUTER       – valfri, 1, 5, 10, 15 eller 30 (standard 1). Kör "Starta mejlhämtning" efter ändring.
  */
 
-const VERSION = '5.02';
+const VERSION = '5.03';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const NYCKEL_DAGAR = 90;
 const FLIK = 'Kvitton';
@@ -526,9 +527,12 @@ function hamtaGranskning() {
   alla.forEach(p => { if (p.projekt) projekt[p.projekt] = true; });
 
   const poster = alla.filter(p => p.status === 'Ej granskad' || p.status === 'Avvisad – fyll i');
+  // Möjlig dubblett: ett tidigare inläst kvitto (högre upp i arket) med samma datum, belopp och valuta.
+  // Bara det senare kvittot flaggas, så att inte båda makuleras.
   poster.forEach(p => {
     if (!p.datum || p.brutto === null) return;
-    const annan = alla.find(q => q.vernr !== p.vernr && q.status !== 'Makulerad' && q.datum === p.datum
+    const egen = alla.indexOf(p);
+    const annan = alla.find((q, i) => i < egen && q.status !== 'Makulerad' && q.datum === p.datum
       && q.valuta.toUpperCase() === p.valuta.toUpperCase() && Math.abs((q.brutto || 0) - p.brutto) < 0.01);
     if (annan) p.dubblett = { vernr: annan.vernr, saljare: annan.saljare, status: annan.status, kalla: annan.kalla, fileId: annan.fileId };
   });

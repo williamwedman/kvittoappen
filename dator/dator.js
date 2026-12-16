@@ -1,6 +1,7 @@
 /*
   Kvittoappen – dator.js (datorsidan)
-  VERSION 5.01
+  VERSION 5.02
+  5.02 – Ett makulerat kvitto tas bort som original för dubbletter längre fram i högen.
   5.01 – Granskningsvyn (etapp 5). Alla kvitton med status Ej granskad eller Avvisad – fyll i, äldst först.
          Godkänn (Enter), Hoppa över (→), Makulera med orsak, Esc tillbaka. Det godkända sparas i
          bakgrunden medan nästa kvitto visas; misslyckas sparningen läggs kvittot tillbaka i högen.
@@ -14,7 +15,7 @@
          Senaste anpassar antalet rader efter fönstret, bläddras med pilar och uppdateras varje minut.
          Bildvisare för bilder och pdf. Samma inloggning som telefonappen.
 */
-const VERSION = '5.01';
+const VERSION = '5.02';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000;   // längsta sida i pixlar på bilder som skickas
@@ -761,6 +762,8 @@ function hoppa() {
 function beslut(typ, orsak) {
   const p = aktuell();
   const falt = lasFalt();
+  // Ett makulerat kvitto kan inte längre vara originalet till en dubblett längre fram i högen.
+  if (typ === 'makulera') G.poster.forEach(q => { if (q.dubblett && q.dubblett.vernr === p.vernr) delete q.dubblett; });
   const andrad = JSON.stringify(falt) !== G.orig;
   if (typ === 'godkann') { G.sess.godk++; if (andrad) G.sess.andr++; } else G.sess.mak++;
   delete p.fel;
