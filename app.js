@@ -1,6 +1,12 @@
 /*
   Kvittoappen – app.js (telefonappen)
-  VERSION 2.02
+  VERSION 5.01
+  5.01 – Granskning i telefonen (etapp 5). Öppnas från Granska kvitton i loggen. Ett kvitto i taget,
+         bilden överst (tryck för helskärm med zoom), viktigaste fälten direkt och "Fler fält" för
+         momstyp, momssatser, kommentar, beskrivning och momsreg.nr. Knapparna sitter fast längst ner:
+         Godkänn, Hoppa över, Makulera med orsak. Dubbletter visas bredvid varandra. Avvisade kvitton kan
+         få en ny bild med appens kamera (samma rad och ver.nr). Bakåt från kanten går till loggen.
+         Projekt med autofyll ("Befintliga projekt"). Antalet att granska räknas ner direkt.
   2.02  – Skickar källan till arket: Kamera (slutaren och reservkameran) eller Galleri.
   2.01  – Fotoanimation: bilden fryses när man fotar och flyger ner i menyknappen.
           Menyknappen visar uppladdningen (snurrande orange ring och antal) och resultatet kort:
@@ -22,7 +28,7 @@
   2.004 – Kameran inne i appen.
   2.003 – Första versionen.
 */
-const VERSION = '2.02';
+const VERSION = '5.01';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000;   // längsta sida i pixlar på bilden som skickas
@@ -50,6 +56,8 @@ function visareSyns() { return !$('visare').classList.contains('dold'); }
 history.replaceState({ vy: 'kamera' }, '');
 window.addEventListener('popstate', () => {
   if (visareSyns()) { stangVisare(); return; }
+  if (ersattPost) { avslutaErsatt(); return; }
+  if (granskaSyns()) { stangGranskning(); return; }
   if (listaSyns()) visaKamera();
 });
 
@@ -60,7 +68,7 @@ document.addEventListener('touchstart', e => {
   svepStart = (t.clientX > 30 && t.clientX < window.innerWidth - 30) ? { x: t.clientX, y: t.clientY } : null;
 }, { passive: true });
 document.addEventListener('touchend', e => {
-  if (!svepStart || visareSyns()) return;
+  if (!svepStart || visareSyns() || granskaSyns() || ersattPost) return;
   const t = e.changedTouches[0];
   const dx = t.clientX - svepStart.x, dy = t.clientY - svepStart.y;
   svepStart = null;
@@ -199,7 +207,7 @@ async function startaKamera() {
     $('lampa').classList.toggle('dold', !kap.torch);
     lampaPa = false;
     $('lampa').classList.remove('pa');
-    if (!statusTimer) visaStatus('Rikta kameran mot kvittot', '');
+    if (!statusTimer) visaStatus(ersattPost ? 'Ny bild för ' + ersattPost.vernr : 'Rikta kameran mot kvittot', '');
     kontrolleraBild();
   } catch (e) {
     strom = null;
@@ -273,7 +281,7 @@ $('slutare').onclick = async () => {
   $('blixt').style.opacity = '0.8';
   requestAnimationFrame(() => { $('blixt').style.transition = 'opacity .25s'; $('blixt').style.opacity = '0'; });
   if (navigator.vibrate) navigator.vibrate(30);
-  frysBild();
+  if (!ersattPost) frysBild();
   try {
     let kalla;
     try {
@@ -286,6 +294,7 @@ $('slutare').onclick = async () => {
     const data = skalaTillJpeg(kalla);
     const namn = 'Kvitto ' + tidsstampel() + '.jpg';
     sparaLokalt(namn, data);
+    if (ersattPost) { ersattBild = { namn: namn, mimeType: 'image/jpeg', data: data, kalla: 'Kamera' }; history.back(); return; }
     koa({ namn: namn, mimeType: 'image/jpeg', data: data, kalla: 'Kamera' });
   } catch (e) {
     visaStatus('Bilden kunde inte tas: ' + e.message, 'fel');
@@ -491,6 +500,7 @@ function ritaLogg(data, lang, offline) {
   const antal = $('antal');
   antal.textContent = data.ogranskade;
   antal.classList.toggle('dold', !data.ogranskade);
+  $('granskaText').textContent = data.ogranskade ? data.ogranskade + ' väntar på granskning' : 'Allt är granskat';
 
   const lista = $('lista');
   lista.innerHTML = '';
@@ -569,7 +579,7 @@ setTimeout(doljLaddare, 6000);   // reserv om kameran inte kommer igång
 
 // ---------- Bildvisare ----------
 
-async function visaBild(fileId, vernr, rubrik) {
+async function visaBild(fileId, vernr, rubrik, hamtad) {
   $('visare').classList.remove('dold');
   history.pushState({ vy: 'bild' }, '');
   $('visareRubrik').textContent = rubrik || vernr;
@@ -578,7 +588,7 @@ async function visaBild(fileId, vernr, rubrik) {
   $('visareLaddar').classList.remove('dold');
   $('visareText').textContent = 'Hämtar ' + vernr + '…';
   try {
-    const r = await anropa({ action: 'bild', nyckel: lagra.get('nyckel'), fileId: fileId });
+    const r = hamtad ? await hamtad : await anropa({ action: 'bild', nyckel: lagra.get('nyckel'), fileId: fileId });
     if (!r.ok) throw new Error(r.fel);
     if (!visareSyns()) return;
     $('visareBild').onload = () => {
@@ -699,6 +709,391 @@ function slappPekare(e) {
 }
 yta.addEventListener('pointerup', slappPekare);
 yta.addEventListener('pointercancel', slappPekare);
+
+// ---------- Granskning ----------
+// Ett kvitto i taget. Godkänt eller makulerat sparas i bakgrunden medan nästa kvitto visas.
+
+const G = { poster: [], i: 0, totalt: 0, orig: '', sess: null, sparKo: Promise.resolve(), bilder: {}, kategori: '', konto: '', projekt: [] };
+let ersattPost = null;   // avvisat kvitto som får en ny bild med kameran
+let ersattBild = null;
+const fmt = n => (n === null || n === undefined || n === '') ? '' : Number(n).toFixed(2).replace('.', ',');
+const tal = s => { const v = String(s || '').replace(/[^\d,.\-]/g, '').replace(',', '.'); return v === '' ? null : Number(v); };
+function granskaSyns() { return !$('granskvy').classList.contains('dold'); }
+const LADDRING = '<div class="gladdring"><svg viewBox="51.2 51.2 409.6 409.6"><circle cx="256" cy="256" r="184" fill="none" stroke="rgba(245,245,229,.22)" stroke-width="24"/>'
+  + '<circle class="framsteg" cx="256" cy="256" r="184" fill="none" stroke="#F38E30" stroke-width="24" stroke-linecap="round" stroke-dasharray="1156.1" stroke-dashoffset="1156.1" transform="rotate(-90 256 256)"/>'
+  + '<path d="M193 146H319V358L308.5 344L298 358L287.5 344L277 358L266.5 344L256 358L245.5 344L235 358L224.5 344L214 358L203.5 344L193 358Z" fill="#F5F5E5"/>'
+  + '<g stroke-linecap="round" stroke-width="13"><path d="M216 192H296" stroke="#3A3A3A"/><path d="M216 226H265.6" stroke="#3A3A3A"/><path d="M216 260H296" stroke="#3A3A3A"/><path d="M216 308H296" stroke="#F38E30"/></g></svg><span>TEXT</span></div>';
+const laddring = text => LADDRING.replace('TEXT', text);
+
+$('granska').onclick = oppnaGranskning;
+$('gStang').onclick = () => history.back();
+$('gKlarTillbaka').onclick = () => history.back();
+
+async function oppnaGranskning() {
+  $('granskvy').classList.remove('dold');
+  history.pushState({ vy: 'granska' }, '');
+  ['gYta', 'gKlar'].forEach(id => $(id).classList.add('dold'));
+  $('gLaddar').classList.remove('dold');
+  $('gLaddar').innerHTML = laddring('Hämtar kvitton…');
+  $('gRakning').textContent = '';
+  G.sess = { godk: 0, andr: 0, mak: 0, hopp: 0 };
+  try {
+    const r = await anropa({ action: 'granska', nyckel: lagra.get('nyckel') });
+    if (!r.ok) {
+      if (String(r.fel).startsWith('INLOGGNING')) { loggaUt(r.fel.replace('INLOGGNING: ', '')); return; }
+      throw new Error(r.fel);
+    }
+    G.poster = r.poster || [];
+    G.i = 0;
+    G.totalt = G.poster.length;
+    G.projekt = r.projekt || [];
+    $('gMomstyp').innerHTML = '<option value="">Välj…</option>' + r.momstyper.map(m => '<option>' + m + '</option>').join('');
+    $('gKategori').innerHTML = '';
+    r.kategorier.forEach(k => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'gchip'; b.textContent = k; b.dataset.v = k;
+      b.onclick = e => { e.preventDefault(); G.kategori = G.kategori === k ? '' : k; ritaKategori(); uppdatera(); };
+      $('gKategori').append(b);
+    });
+    $('gLaddar').classList.add('dold');
+    if (!G.poster.length) visaKlar(); else visaPost();
+  } catch (e) {
+    $('gLaddar').innerHTML = '<span class="gliten" style="font-size:14px;text-align:center">Kunde inte hämta kvittona: ' + e.message + '</span>';
+  }
+}
+
+// Anropas när bakåt-steget redan är taget (knapp, svep från kanten eller ✕).
+function stangGranskning() {
+  $('granskvy').classList.add('dold');
+  if (G.sess && G.sess.godk + G.sess.mak) {
+    const a = $('antal');
+    const kvar = Math.max(0, (Number(a.textContent) || 0) - G.sess.godk - G.sess.mak);
+    a.textContent = kvar; a.classList.toggle('dold', !kvar);
+    $('granskaText').textContent = kvar ? kvar + ' väntar på granskning' : 'Allt är granskat';
+    G.sess = { godk: 0, andr: 0, mak: 0, hopp: 0 };
+  }
+  G.sparKo.then(() => laddaLogg(visarLang));
+}
+
+function aktuell() { return G.poster[G.i]; }
+
+function visaPost() {
+  const p = aktuell();
+  $('gYta').classList.remove('dold');
+  $('gKlar').classList.add('dold');
+  $('gRakning').textContent = Math.min(G.i + 1, G.totalt) + ' av ' + G.totalt;
+  avbrytMakulera();
+  stangForslag();
+  const avvisad = p.status === 'Avvisad – fyll i';
+  $('gRubrik').textContent = p.vernr + ' · ' + (p.saljare || (avvisad ? 'Avvisad' : 'Okänd säljare'));
+  const datumText = p.datum ? new Date(p.datum + 'T12:00').toLocaleDateString('sv-SE', { day: 'numeric', month: 'short', year: 'numeric' }).replace('.', '') : 'Datum saknas';
+  $('gUnder').textContent = datumText + ' · ' + (p.kalla || 'okänd källa') + ' · ' + (p.dubblett ? 'Möjlig dubblett' : p.status);
+
+  G.konto = p.betalsatt || '';
+  $('gBetalning').textContent = p.betalning ? 'Betalt med ' + p.betalning : '';
+  $('gUtlagg').checked = !!p.utlagg;
+  $('gDatum').value = p.datum; $('gSaljare').value = p.saljare;
+  $('gBrutto').value = fmt(p.brutto); $('gValuta').value = p.valuta;
+  $('gBeloppSek').value = fmt(p.beloppSek);
+  $('gMomstyp').value = p.momstyp;
+  $('gProjekt').value = p.projekt;
+  $('gM25').value = fmt(p.moms25); $('gM12').value = fmt(p.moms12); $('gM6').value = fmt(p.moms6);
+  G.kategori = p.kategori; ritaKategori();
+  $('gDeltagare').value = p.deltagare; $('gSyfte').value = p.syfte;
+  $('gKommentar').value = p.kommentar;
+  $('gBeskrivning').value = p.beskrivning; $('gMomsreg').value = p.momsregnr;
+
+  const fl = $('gFlagga');
+  if (p.fel) { fl.className = 'gflagga rod'; fl.textContent = '✗ Sparades inte: ' + p.fel; }
+  else if (avvisad) { fl.className = 'gflagga rod'; fl.textContent = '✗ Claude kunde inte läsa kvittot. Ta en ny bild, fyll i fälten eller makulera.'; }
+  else if (p.dubblett) { fl.className = 'gflagga'; fl.textContent = '! Möjlig dubblett av ' + p.dubblett.vernr + ' (' + (p.dubblett.saljare || '') + ', ' + p.dubblett.status.toLowerCase() + ').'; }
+  else if (p.kontrollera) { fl.className = 'gflagga'; fl.textContent = '! Att kontrollera: ' + p.kontrollera; }
+  else { fl.className = 'gflagga gron'; fl.textContent = '✓ Inget att kontrollera enligt Claude'; }
+
+  // Fler fält fälls ut när något där behöver ses över.
+  const fler = !p.momstyp || /moms/i.test(p.kontrollera) || !!p.kommentar && !avvisad;
+  $('gFlerRad').classList.toggle('dold', !fler);
+  $('gFler').classList.toggle('oppen', fler);
+
+  $('gBehall').classList.toggle('dold', !p.dubblett);
+  $('gMakulera').classList.toggle('dold', !!p.dubblett);
+  $('gGodkann').textContent = p.dubblett ? 'Makulera ny' : 'Godkänn';
+
+  const utlandsk = !!p.valuta && p.valuta.toUpperCase() !== 'SEK' && p.brutto !== null;
+  $('gBrutto').readOnly = utlandsk; $('gValuta').readOnly = utlandsk;
+  $('gLasUpp').classList.toggle('dold', !utlandsk);
+  ritaKonto2();
+  uppdatera();
+  G.orig = JSON.stringify(lasFalt());
+  $('gPanel').scrollTop = 0;
+  visaBilder(p);
+  forladda(G.poster[G.i + 1]);
+  const yta = $('gYta');
+  yta.classList.add('in');
+  requestAnimationFrame(() => requestAnimationFrame(() => yta.classList.remove('in')));
+}
+
+function lasFalt() {
+  return {
+    datum: $('gDatum').value.trim(), saljare: $('gSaljare').value.trim(),
+    brutto: $('gBrutto').value, valuta: $('gValuta').value.trim().toUpperCase(), beloppSek: $('gBeloppSek').value,
+    kategori: G.kategori, momstyp: $('gMomstyp').value,
+    moms25: $('gM25').value, moms12: $('gM12').value, moms6: $('gM6').value,
+    betalsatt: G.konto, utlagg: $('gUtlagg').checked, projekt: $('gProjekt').value.trim(),
+    deltagare: $('gDeltagare').value.trim(), syfte: $('gSyfte').value.trim(), kommentar: $('gKommentar').value.trim(),
+    beskrivning: $('gBeskrivning').value.trim(), momsregnr: $('gMomsreg').value.trim()
+  };
+}
+function ritaKategori() { document.querySelectorAll('#gKategori .gchip').forEach(b => b.classList.toggle('v', b.dataset.v === G.kategori)); }
+function ritaKonto2() { document.querySelectorAll('#gKonto button').forEach(b => b.classList.toggle('v', b.dataset.v === G.konto)); }
+document.querySelectorAll('#gKonto button').forEach(b => {
+  b.onclick = e => { e.preventDefault(); G.konto = b.dataset.v; ritaKonto2(); uppdatera(); };
+});
+$('gFler').onclick = () => { const d = $('gFlerRad').classList.toggle('dold'); $('gFler').classList.toggle('oppen', !d); };
+$('gLasUpp').onclick = e => { e.preventDefault(); $('gBrutto').readOnly = false; $('gValuta').readOnly = false; $('gLasUpp').classList.add('dold'); uppdatera(); $('gBrutto').focus(); };
+
+function uppdatera() {
+  const f = lasFalt();
+  const sek = !f.valuta || f.valuta === 'SEK';
+  if (sek) $('gBeloppSek').value = f.brutto;
+  $('gSekRad').classList.toggle('dold', sek);
+  $('gMomsVisningRad').classList.toggle('dold', !sek);
+  const moms = (tal(f.moms25) || 0) + (tal(f.moms12) || 0) + (tal(f.moms6) || 0);
+  const brutto = tal(f.brutto);
+  $('gMomsVisning').textContent = fmt(moms);
+  $('gMomsText').textContent = 'Moms ' + fmt(moms) + (brutto !== null ? ' · Netto ' + fmt(brutto - moms) : '') + (sek ? '' : ' ' + f.valuta);
+  $('gBruttoEtikett').textContent = sek ? 'Brutto' : 'Brutto (' + f.valuta + ')';
+  $('gReprRad').classList.toggle('dold', f.kategori !== 'Representation');
+  $('gUtlaggRad').classList.toggle('dold', f.betalsatt !== 'Privat');
+  $('gUtlaggText').textContent = 'Bocka i när du fört över ' + (sek && brutto !== null ? fmt(brutto) + ' kr' : 'beloppet') + ' från företagskontot till dig själv.';
+
+  const saknas = [];
+  const krav = (id, villkor, namn) => { $(id).classList.toggle('mark', villkor); if (villkor) saknas.push(namn); };
+  krav('gDatum', !/^\d{4}-\d{2}-\d{2}$/.test(f.datum), 'datum');
+  krav('gSaljare', !f.saljare, 'säljare');
+  krav('gBrutto', brutto === null || isNaN(brutto), 'brutto');
+  krav('gValuta', !f.valuta, 'valuta');
+  krav('gBeloppSek', !sek && (tal(f.beloppSek) === null || isNaN(tal(f.beloppSek))), 'belopp SEK');
+  krav('gMomstyp', !f.momstyp, 'momstyp');
+  $('gKategori').classList.toggle('mark', !f.kategori); if (!f.kategori) saknas.push('kategori');
+  if (f.kategori === 'Representation') { krav('gDeltagare', !f.deltagare, 'deltagare'); krav('gSyfte', !f.syfte, 'syfte'); }
+  else { $('gDeltagare').classList.remove('mark'); $('gSyfte').classList.remove('mark'); }
+  if (!f.momstyp && $('gFlerRad').classList.contains('dold')) { $('gFlerRad').classList.remove('dold'); $('gFler').classList.add('oppen'); }
+  const p = aktuell();
+  $('gSaknas').textContent = saknas.length && !(p && p.dubblett) ? 'Fyll i ' + saknas.join(', ') : '';
+  $('gGodkann').disabled = !!saknas.length && !(p && p.dubblett);
+  $('gBehall').disabled = !!saknas.length;
+  return saknas;
+}
+['gDatum', 'gSaljare', 'gBrutto', 'gValuta', 'gBeloppSek', 'gMomstyp', 'gM25', 'gM12', 'gM6', 'gDeltagare', 'gSyfte', 'gBeskrivning', 'gMomsreg', 'gUtlagg']
+  .forEach(id => { $(id).addEventListener('input', uppdatera); $(id).addEventListener('change', uppdatera); });
+
+// ---------- Projekt: autofyll ----------
+let forslag = [], forslagVal = -1;
+const projNyckel = s => String(s).toLowerCase().replace(/[^a-z0-9åäöæøü]/g, '');
+function visaForslag() {
+  const text = $('gProjekt').value.trim();
+  const ord = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const box = $('gForslag');
+  if (!ord.length) { stangForslag(); return; }
+  forslag = G.projekt.filter(p => ord.every(o => p.toLowerCase().indexOf(o) >= 0)).slice(0, 5);
+  forslagVal = forslag.length ? 0 : -1;
+  box.innerHTML = '';
+  if (forslag.length) { const h = document.createElement('div'); h.className = 'h'; h.textContent = 'Befintliga projekt'; box.append(h); }
+  forslag.forEach((p, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = p; b.className = i === 0 ? 'v' : '';
+    b.onmousedown = e => e.preventDefault();
+    b.onclick = () => valjForslag(i);
+    box.append(b);
+  });
+  if (!forslag.some(p => projNyckel(p) === projNyckel(text))) {
+    const ny = document.createElement('div'); ny.className = 'ny'; ny.textContent = 'Nytt projekt: ' + text; box.append(ny);
+  }
+  box.classList.remove('dold');
+}
+function valjForslag(i) { if (forslag[i]) $('gProjekt').value = forslag[i]; stangForslag(); $('gProjekt').blur(); }
+function stangForslag() { $('gForslag').classList.add('dold'); forslag = []; forslagVal = -1; }
+$('gProjekt').addEventListener('input', visaForslag);
+$('gProjekt').addEventListener('focus', () => setTimeout(() => $('gProjekt').scrollIntoView({ block: 'start', behavior: 'smooth' }), 300));
+$('gProjekt').addEventListener('keydown', e => { if (e.key === 'Enter' && forslag.length) { e.preventDefault(); valjForslag(Math.max(0, forslagVal)); } });
+$('gProjekt').addEventListener('blur', () => {
+  const v = $('gProjekt').value.trim();
+  const traff = G.projekt.find(p => projNyckel(p) === projNyckel(v));
+  if (traff) $('gProjekt').value = traff;
+  setTimeout(stangForslag, 150);
+});
+
+// ---------- Bilder ----------
+function hamtaBildData(fileId) {
+  if (!fileId) return Promise.reject(new Error('ingen fil'));
+  if (!G.bilder[fileId]) {
+    G.bilder[fileId] = anropa({ action: 'bild', nyckel: lagra.get('nyckel'), fileId: fileId })
+      .then(r => { if (!r.ok) throw new Error(r.fel); return r; })
+      .catch(e => { delete G.bilder[fileId]; throw e; });
+  }
+  return G.bilder[fileId];
+}
+function forladda(p) {
+  if (!p) return;
+  hamtaBildData(p.fileId).catch(() => {});
+  if (p.dubblett) hamtaBildData(p.dubblett.fileId).catch(() => {});
+}
+function visaBilder(p) {
+  const yta = $('gBild');
+  yta.innerHTML = '';
+  const rutor = [{ fileId: p.fileId, vernr: p.vernr, etikett: p.dubblett ? 'DET HÄR · ' + p.vernr : '' }];
+  if (p.dubblett) rutor.push({ fileId: p.dubblett.fileId, vernr: p.dubblett.vernr, etikett: 'TIDIGARE · ' + p.dubblett.vernr });
+  rutor.forEach(rr => {
+    const ruta = document.createElement('div');
+    ruta.className = 'gruta';
+    if (rr.etikett) { const e = document.createElement('span'); e.className = 'getikett'; e.textContent = rr.etikett; ruta.append(e); }
+    const laddar = document.createElement('div'); laddar.innerHTML = laddring('');
+    ruta.append(laddar);
+    yta.append(ruta);
+    hamtaBildData(rr.fileId).then(r => {
+      if (aktuell() !== p) return;
+      laddar.remove();
+      const img = document.createElement('img');
+      img.src = 'data:' + r.mimeType + ';base64,' + r.data;
+      img.onclick = () => visaBild(rr.fileId, rr.vernr, rr.vernr, hamtaBildData(rr.fileId));
+      ruta.append(img);
+    }).catch(e => { laddar.className = 'gliten'; laddar.textContent = rr.fileId ? 'Bilden kunde inte hämtas.' : 'Ingen fil kopplad.'; });
+  });
+  if (!p.dubblett && p.status !== 'Avvisad – fyll i') {
+    const t = document.createElement('span'); t.className = 'gtryck'; t.textContent = 'Tryck för helskärm'; yta.append(t);
+  }
+  if (p.status === 'Avvisad – fyll i') {
+    const rad = document.createElement('div');
+    rad.className = 'gnybild';
+    rad.innerHTML = '<span>Oläslig bild</span>';
+    const b = document.createElement('button');
+    b.innerHTML = $('kameraIkon').innerHTML + 'Ta ny bild';
+    b.onclick = () => startaErsatt(p);
+    rad.append(b);
+    yta.append(rad);
+  }
+}
+
+// ---------- Ny bild till ett avvisat kvitto (appens kamera) ----------
+function startaErsatt(p) {
+  ersattPost = p;
+  ersattBild = null;
+  history.pushState({ vy: 'ersatt' }, '');
+  $('granskvy').classList.add('dold');
+  visaVy('kameravy');
+  startaKamera();
+  visaStatus('Ny bild för ' + p.vernr, '');
+}
+
+// Anropas när bakåt-steget är taget: efter fotot eller om man ångrar sig.
+async function avslutaErsatt() {
+  const p = ersattPost, fil = ersattBild;
+  ersattPost = null; ersattBild = null;
+  stoppaKamera();
+  visaVy('listvy');
+  visaStatus('Rikta kameran mot kvittot', '');
+  $('granskvy').classList.remove('dold');
+  if (!fil || aktuell() !== p) return;
+  $('gBild').innerHTML = '<div class="gruta">' + laddring('Claude läser den nya bilden…') + '</div>';
+  try {
+    const r = await anropa({ action: 'nytt_underlag', nyckel: lagra.get('nyckel'), vernr: p.vernr, fil: fil });
+    if (!r.ok) throw new Error(r.fel);
+    if (aktuell() !== p) return;
+    if (r.avvisad) { if (r.post) p.kommentar = r.post.kommentar; visaPost(); visaFel('Den nya bilden gick inte heller att läsa: ' + r.orsak); return; }
+    Object.assign(p, r.post);
+    delete p.fel;
+    visaPost();
+  } catch (e) {
+    visaPost();
+    visaFel('Den nya bilden kunde inte läsas in: ' + e.message + ' Kopian ligger i Hämtade filer.');
+  }
+}
+
+// ---------- Beslut ----------
+function godkann() {
+  const p = aktuell();
+  if (!p) return;
+  if (p.dubblett) { beslut('makulera', 'Dubblett av ' + p.dubblett.vernr); return; }
+  if (uppdatera().length) return;
+  beslut('godkann');
+}
+$('gGodkann').onclick = godkann;
+$('gBehall').onclick = () => { if (!uppdatera().length) beslut('godkann'); };
+$('gHoppa').onclick = () => { if (aktuell()) { G.sess.hopp++; nasta(); } };
+$('gMakulera').onclick = () => { $('gKnappar').classList.add('dold'); $('gMakRad').classList.remove('dold'); $('gOrsak').value = ''; $('gOrsak').focus(); };
+$('gMakAvbryt').onclick = avbrytMakulera;
+$('gMakOk').onclick = () => { const o = $('gOrsak').value.trim(); if (o) beslut('makulera', o); else $('gOrsak').focus(); };
+$('gOrsak').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('gMakOk').click(); } });
+function avbrytMakulera() { $('gMakRad').classList.add('dold'); $('gKnappar').classList.remove('dold'); }
+
+function beslut(typ, orsak) {
+  const p = aktuell();
+  const falt = lasFalt();
+  if (document.activeElement) document.activeElement.blur();
+  const andrad = JSON.stringify(falt) !== G.orig;
+  if (typ === 'godkann') { G.sess.godk++; if (andrad) G.sess.andr++; } else G.sess.mak++;
+  if (typ === 'makulera') G.poster.forEach(q => { if (q.dubblett && q.dubblett.vernr === p.vernr) delete q.dubblett; });
+  if (falt.projekt && G.projekt.indexOf(falt.projekt) < 0) { G.projekt.push(falt.projekt); G.projekt.sort(); }
+  delete p.fel;
+  const sess = G.sess;
+  G.sparKo = G.sparKo.then(() => anropa({ action: 'granska_spara', nyckel: lagra.get('nyckel'), vernr: p.vernr, beslut: typ, orsak: orsak || '', falt: falt }))
+    .then(r => {
+      if (!r.ok) {
+        if (String(r.fel).startsWith('INLOGGNING')) { loggaUt(r.fel.replace('INLOGGNING: ', '')); return; }
+        throw new Error(r.fel);
+      }
+    })
+    .catch(e => {
+      if (typ === 'godkann') { sess.godk--; if (andrad) sess.andr--; } else sess.mak--;
+      Object.assign(p, falt, { fel: e.message });
+      G.poster.push(p);
+      visaFel(p.vernr + ' sparades inte: ' + e.message + ' Det ligger kvar i högen.');
+      if (granskaSyns() && !$('gKlar').classList.contains('dold')) { G.i = G.poster.length - 1; visaPost(); }
+    });
+  if (navigator.vibrate) navigator.vibrate(15);
+  nasta();
+}
+
+function nasta() {
+  const yta = $('gYta');
+  yta.classList.add('ut');
+  setTimeout(() => {
+    yta.classList.remove('ut');
+    G.i++;
+    if (G.i < G.poster.length) visaPost();
+    else { visaKlar(); G.sparKo.then(() => { if (G.i < G.poster.length && granskaSyns()) visaPost(); }); }
+  }, 200);
+}
+
+function visaKlar() {
+  $('gRakning').textContent = '';
+  $('gYta').classList.add('dold');
+  $('gKlar').classList.remove('dold');
+  const s = G.sess, n = s.godk + s.mak;
+  if (!n) {
+    $('gKlarRubrik').textContent = s.hopp ? 'Klart för nu' : 'Inget att granska';
+    $('gKlarText').textContent = s.hopp ? 'Du hoppade över ' + s.hopp + (s.hopp === 1 ? ' kvitto.' : ' kvitton.') : 'Alla kvitton är redan granskade.';
+    $('gKlarDetalj').textContent = '';
+    return;
+  }
+  $('gKlarRubrik').textContent = 'Högen är tom';
+  $('gKlarText').textContent = 'Du granskade ' + n + (n === 1 ? ' kvitto.' : ' kvitton.');
+  const direkt = s.godk - s.andr;
+  $('gKlarDetalj').textContent = [
+    direkt ? direkt + (direkt === 1 ? ' godkänd direkt' : ' godkända direkt') : '', s.andr ? s.andr + ' ändrade' : '',
+    s.mak ? s.mak + ' makulerade' : '', s.hopp ? s.hopp + ' överhoppade' : ''
+  ].filter(Boolean).join(' · ');
+}
+
+let felTimer = null;
+function visaFel(text) {
+  $('gFel').textContent = text;
+  $('gFel').classList.remove('dold');
+  clearTimeout(felTimer);
+  felTimer = setTimeout(() => $('gFel').classList.add('dold'), 7000);
+}
+$('gFel').onclick = () => $('gFel').classList.add('dold');
 
 // ---------- Start ----------
 // Ligger sist i filen så att alla variabler hunnit skapas innan appen startar.

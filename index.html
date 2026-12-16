@@ -1,7 +1,10 @@
 <!DOCTYPE html>
 <!--
   Kvittoappen – index.html (telefonappen)
-  VERSION 2.01
+  VERSION 5.01
+  5.01 – Granskning i telefonen (etapp 5): ett kvitto i taget, bilden överst (tryck för helskärm),
+         viktigaste fälten direkt och "Fler fält" för resten, knapparna fast längst ner.
+         Avvisade kvitton kan få en ny bild med appens kamera. Kortet Granska kvitton i loggen är aktivt.
   2.01  – Ny ikon: beige ringen ytterst. Laddningsskärmen inmätt mot Androids startskärm
           (samma storlek och läge, börjar som hel beige ring som övergår i orange laddningsbåge).
           Fotoanimation: bilden fryses och flyger ner i menyknappen. Menyknappen visar uppladdning
@@ -88,7 +91,7 @@
     #listvy h1 { text-align: center; font-size: 22px; font-weight: 500; letter-spacing: .02em; color: rgba(245,245,229,.9);
                  padding: calc(22px + env(safe-area-inset-top)) 20px 4px; }
     .kort { background: rgba(245,245,229,.06); border: 1px solid rgba(245,245,229,.12); border-radius: 18px; }
-    #granska { margin: 12px 20px 0; padding: 18px; display: flex; align-items: center; gap: 14px; opacity: .55; width: calc(100% - 40px); text-align: left; }
+    #granska { margin: 12px 20px 0; padding: 18px; display: flex; align-items: center; gap: 14px; width: calc(100% - 40px); text-align: left; }
     #granska .ik { width: 44px; height: 44px; border-radius: 12px; background: rgba(243,142,48,.18); color: var(--orange);
                    display: flex; align-items: center; justify-content: center; flex: none; }
     #granska b { display: block; font-size: 17px; font-weight: 700; }
@@ -144,6 +147,83 @@
     #stang { position: absolute; left: 20px; right: 20px; bottom: calc(26px + env(safe-area-inset-bottom)); height: 60px; border-radius: 30px;
              display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 16px; font-weight: 700;
              background: var(--beige); color: var(--mork); box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+
+
+    /* ---------- Granskning ---------- */
+    #granskvy { position: fixed; inset: 0; z-index: 18; background: #2f2f2f; display: flex; flex-direction: column; }
+    .gtopp { display: flex; align-items: center; justify-content: space-between; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; flex: none; }
+    .gtopp b { font-size: 15px; font-weight: 600; } .gtopp span { font-size: 13px; color: rgba(245,245,229,.55); min-width: 34px; text-align: right; }
+    .gx { width: 36px; height: 36px; border-radius: 50%; background: rgba(245,245,229,.08); display: flex; align-items: center; justify-content: center; }
+    .gbild { margin: 0 16px; height: 32vh; min-height: 200px; border-radius: 18px; background: #202020; display: flex; align-items: center; justify-content: center;
+             gap: 10px; position: relative; overflow: hidden; flex: none; padding: 10px; }
+    .gruta { position: relative; flex: 1; height: 100%; display: flex; align-items: center; justify-content: center; min-width: 0; }
+    .gruta img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; box-shadow: 0 8px 20px rgba(0,0,0,.45); }
+    .getikett { position: absolute; top: 0; left: 0; right: 0; text-align: center; font-size: 9.5px; font-weight: 700; letter-spacing: .05em; color: rgba(245,245,229,.6); z-index: 1; }
+    .gtryck { position: absolute; right: 10px; bottom: 10px; font-size: 11px; padding: 5px 10px; border-radius: 12px; background: rgba(30,30,30,.7); color: rgba(245,245,229,.8); pointer-events: none; }
+    .gnybild { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; white-space: nowrap;
+               padding: 6px 6px 6px 14px; border-radius: 22px; background: rgba(30,30,30,.82); font-size: 12.5px; z-index: 2; }
+    .gnybild button { display: flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 18px; background: var(--beige); color: var(--mork); font-weight: 700; font-size: 13px; }
+    .gladdring { display: flex; flex-direction: column; align-items: center; gap: 10px; font-size: 12.5px; color: rgba(245,245,229,.55); text-align: center; }
+    .gladdring svg { width: 84px; height: 84px; }
+    .gpanel { flex: 1; overflow-y: auto; padding: 12px 16px 150px; -webkit-overflow-scrolling: touch; }
+    .grubrik b { display: block; font-size: 19px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .grubrik small { font-size: 12px; color: rgba(245,245,229,.55); }
+    .gflagga { margin-top: 8px; padding: 8px 11px; border-radius: 10px; font-size: 12.5px; line-height: 1.4; background: rgba(243,142,48,.14); border: 1px solid rgba(243,142,48,.35); color: #f7c28f; }
+    .gflagga.gron { background: rgba(127,191,127,.1); border-color: rgba(127,191,127,.3); color: #b5dbb5; }
+    .gflagga.rod { background: rgba(224,106,95,.13); border-color: rgba(224,106,95,.4); color: #f0b0a8; }
+    .gfalt { margin-top: 10px; display: flex; flex-direction: column; gap: 10px; }
+    .grad2 { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; } .grad3 { display: grid; grid-template-columns: 1.1fr .7fr 1.1fr; gap: 9px; }
+    .gf { display: flex; flex-direction: column; gap: 4px; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: rgba(245,245,229,.5); min-width: 0; }
+    .gf > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .gin { height: 42px; border-radius: 10px; background: rgba(245,245,229,.06); border: 1px solid rgba(245,245,229,.14); padding: 0 11px; width: 100%;
+           font: inherit; font-size: 16px; font-weight: 500; color: var(--beige); text-transform: none; letter-spacing: 0; outline: none; }
+    .gin:focus { border-color: rgba(245,245,229,.45); } .gin.mark { border-color: var(--orange); background: rgba(243,142,48,.08); }
+    .gin[readonly] { background: transparent; border-style: dashed; } .gin::placeholder { color: rgba(245,245,229,.32); }
+    select.gin { appearance: none; } select.gin option { background: #3A3A3A; }
+    .gfaltin { position: relative; display: block; }
+    .ginknapp { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); font-size: 11px; font-weight: 600; text-transform: none; letter-spacing: 0;
+                color: rgba(245,245,229,.75); padding: 4px 8px; border-radius: 10px; background: rgba(245,245,229,.1); }
+    .gmomsvisning { height: 42px; border-radius: 10px; border: 1px dashed rgba(245,245,229,.14); padding: 0 11px; display: flex; align-items: center;
+                    font-size: 16px; font-weight: 500; color: rgba(245,245,229,.75); text-transform: none; letter-spacing: 0; }
+    .gseg { display: flex; height: 40px; border-radius: 20px; padding: 3px; background: rgba(30,30,30,.38); border: 1px solid rgba(245,245,229,.18); }
+    .gseg button { flex: 1; border-radius: 17px; font-weight: 600; font-size: 14px; text-transform: none; letter-spacing: 0; }
+    .gseg button.v { background: var(--orange); color: var(--mork); }
+    .gliten { font-size: 11.5px; color: rgba(245,245,229,.45); text-transform: none; letter-spacing: 0; font-weight: 500; }
+    .gchipsram { position: relative; margin: 0 -16px; }
+    .gchipsram::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 36px; background: linear-gradient(90deg, rgba(47,47,47,0), #2f2f2f); pointer-events: none; }
+    .gchips { display: flex; gap: 7px; overflow-x: auto; padding: 0 36px 2px 16px; scrollbar-width: none; }
+    .gchips::-webkit-scrollbar { display: none; }
+    .gchips.mark .gchip { border-color: rgba(243,142,48,.55); }
+    .gchip { flex: none; font-size: 13px; font-weight: 600; padding: 8px 12px; border-radius: 16px; background: rgba(245,245,229,.06); border: 1px solid rgba(245,245,229,.12);
+             color: rgba(245,245,229,.78); text-transform: none; letter-spacing: 0; white-space: nowrap; }
+    .gchip.v { background: var(--orange); border-color: var(--orange); color: var(--mork); }
+    .gutlagg { display: flex; align-items: center; gap: 12px; padding: 11px 12px; border-radius: 12px; background: rgba(245,245,229,.05); border: 1px dashed rgba(245,245,229,.2); font-size: 13.5px; }
+    .gutlagg input { width: 22px; height: 22px; accent-color: var(--orange); flex: none; }
+    .gfler { display: flex; align-items: center; justify-content: space-between; padding: 10px 2px; font-size: 13.5px; font-weight: 600; color: rgba(245,245,229,.7);
+             border-top: 1px solid rgba(245,245,229,.08); width: 100%; }
+    .gfler svg { transition: transform .2s; } .gfler.oppen svg { transform: rotate(180deg); }
+    .gproj { position: relative; }
+    .gforslag { margin-top: 4px; background: #3a3a3a; border: 1px solid rgba(245,245,229,.18); border-radius: 12px; overflow: hidden; text-transform: none; letter-spacing: 0; }
+    .gforslag .h { padding: 7px 12px 3px; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: rgba(245,245,229,.45); }
+    .gforslag button { display: block; width: 100%; text-align: left; padding: 11px 12px; font-size: 15px; font-weight: 500; }
+    .gforslag button.v { background: rgba(243,142,48,.22); }
+    .gforslag .ny { padding: 10px 12px; font-size: 13px; color: rgba(245,245,229,.55); }
+    .gbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 19; padding: 8px 16px calc(18px + env(safe-area-inset-bottom));
+            background: linear-gradient(rgba(47,47,47,0), #2f2f2f 26%); }
+    .gsaknas { text-align: center; font-size: 12px; color: #f7c28f; min-height: 18px; padding: 0 4px 6px; }
+    .gknappar, .gmakrad { display: flex; gap: 8px; align-items: center; }
+    .gk { height: 50px; padding: 0 14px; border-radius: 25px; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600;
+          background: rgba(245,245,229,.08); border: 1px solid rgba(245,245,229,.12); white-space: nowrap; flex: none; }
+    .gk.rod { color: #f0a39b; }
+    .gok { flex: 1; height: 56px; border-radius: 28px; font-size: 16px; font-weight: 700; background: var(--beige); color: var(--mork); box-shadow: 0 6px 20px rgba(0,0,0,.35); white-space: nowrap; }
+    .gok:disabled { opacity: .45; }
+    .gmakrad .gin { flex: 1; height: 50px; border-radius: 25px; padding: 0 18px; }
+    .gklar { flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .gklar .kort { width: 100%; padding: 34px 24px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+    .gbock { width: 76px; height: 76px; border-radius: 50%; background: rgba(127,191,127,.16); color: var(--gron); display: flex; align-items: center; justify-content: center; }
+    .gfel { position: fixed; left: 16px; right: 16px; top: calc(60px + env(safe-area-inset-top)); z-index: 25; padding: 11px 16px; border-radius: 14px; background: rgba(170,40,35,.94); font-size: 13.5px; }
+    .gyta { flex: 1; display: flex; flex-direction: column; min-height: 0; transition: opacity .18s, transform .22s; }
+    .gyta.ut { opacity: 0; transform: translateX(-30px); } .gyta.in { opacity: 0; transform: translateX(24px); transition: none; }
 
     /* ---------- Inloggning ---------- */
     #inloggningsvy { min-height: 100%; display: flex; flex-direction: column; justify-content: center; padding: 30px 24px; text-align: center; }
@@ -202,9 +282,9 @@
   <!-- Kvittologg -->
   <div id="listvy" class="dold">
     <h1>Kvittologg</h1>
-    <button id="granska" class="kort" disabled>
+    <button id="granska" class="kort">
       <span class="ik"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
-      <span><b>Granska kvitton</b><small>Kommer senare</small></span>
+      <span><b>Granska kvitton</b><small id="granskaText">Hämtar…</small></span>
       <span id="antal" class="dold">0</span>
     </button>
     <h2>Senaste</h2>
@@ -227,6 +307,59 @@
                   stroke-dasharray="1156.1" stroke-dashoffset="1156.1" transform="rotate(-90 256 256)"/>
           <path d="M193 146H319V358L308.5 344L298 358L287.5 344L277 358L266.5 344L256 358L245.5 344L235 358L224.5 344L214 358L203.5 344L193 358Z" fill="#F5F5E5"/>
           <g stroke-linecap="round" stroke-width="13"><path d="M216 192H296" stroke="#3A3A3A"/><path d="M216 226H265.6" stroke="#3A3A3A"/><path d="M216 260H296" stroke="#3A3A3A"/><path d="M216 308H296" stroke="#F38E30"/></g></svg></div>
+
+  <!-- Granskning -->
+  <div id="granskvy" class="dold">
+    <div class="gtopp"><button id="gStang" class="gx" aria-label="Tillbaka"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button><b>Granskning</b><span id="gRakning"></span></div>
+    <div id="gLaddar" class="gklar"></div>
+    <div id="gYta" class="gyta dold">
+      <div id="gBild" class="gbild"></div>
+      <div id="gPanel" class="gpanel">
+        <div class="grubrik"><b id="gRubrik"></b><small id="gUnder"></small></div>
+        <div id="gFlagga" class="gflagga"></div>
+        <div class="gfalt">
+          <label class="gf">Konto<span id="gKonto" class="gseg"><button data-v="Privat">Privat</button><button data-v="Företag">Företag</button></span><span id="gBetalning" class="gliten"></span></label>
+          <label id="gUtlaggRad" class="gutlagg dold"><input id="gUtlagg" type="checkbox"><span><b>Utlägg reglerat</b><br><span id="gUtlaggText" class="gliten"></span></span></label>
+          <div class="grad2"><label class="gf">Datum<input id="gDatum" class="gin" placeholder="ÅÅÅÅ-MM-DD" inputmode="numeric"></label><label class="gf">Säljare<input id="gSaljare" class="gin"></label></div>
+          <div class="grad3"><label class="gf"><span id="gBruttoEtikett">Brutto</span><span class="gfaltin"><input id="gBrutto" class="gin" inputmode="decimal"><button id="gLasUpp" type="button" class="ginknapp dold">ändra</button></span></label>
+            <label class="gf">Valuta<input id="gValuta" class="gin" maxlength="3" autocapitalize="characters"></label>
+            <label id="gSekRad" class="gf">Belopp SEK<input id="gBeloppSek" class="gin" inputmode="decimal" placeholder="kontoutdrag"></label>
+            <label id="gMomsVisningRad" class="gf">Moms<span id="gMomsVisning" class="gmomsvisning"></span></label></div>
+          <div class="gf">Kategori<div class="gchipsram"><div id="gKategori" class="gchips"></div></div></div>
+          <div id="gReprRad" class="grad2 dold"><label class="gf">Deltagare<input id="gDeltagare" class="gin" placeholder="Namn, företag"></label><label class="gf">Syfte<input id="gSyfte" class="gin" placeholder="Vad mötet gällde"></label></div>
+          <div class="gf gproj">Projekt / kund<input id="gProjekt" class="gin" placeholder="Välj eller skriv…" autocomplete="off"><div id="gForslag" class="gforslag dold"></div></div>
+          <button id="gFler" class="gfler" type="button"><span>Fler fält</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+          <div id="gFlerRad" class="gfalt dold" style="margin-top:0">
+            <label class="gf">Momstyp<select id="gMomstyp" class="gin"></select></label>
+            <div class="grad3"><label class="gf">Moms 25 %<input id="gM25" class="gin" inputmode="decimal"></label><label class="gf">Moms 12 %<input id="gM12" class="gin" inputmode="decimal"></label><label class="gf">Moms 6 %<input id="gM6" class="gin" inputmode="decimal"></label></div>
+            <span id="gMomsText" class="gliten"></span>
+            <label class="gf">Kommentar<input id="gKommentar" class="gin"></label>
+            <label class="gf">Beskrivning<input id="gBeskrivning" class="gin"></label>
+            <label class="gf">Momsreg.nr<input id="gMomsreg" class="gin"></label>
+          </div>
+        </div>
+      </div>
+      <div class="gbar">
+        <div id="gSaknas" class="gsaknas"></div>
+        <div id="gKnappar" class="gknappar">
+          <button id="gMakulera" class="gk rod">Makulera</button>
+          <button id="gHoppa" class="gk">Hoppa över</button>
+          <button id="gBehall" class="gk dold">Behåll båda</button>
+          <button id="gGodkann" class="gok">Godkänn</button>
+        </div>
+        <div id="gMakRad" class="gmakrad dold"><input id="gOrsak" class="gin" placeholder="Varför makuleras?"><button id="gMakOk" class="gk rod">Makulera</button><button id="gMakAvbryt" class="gk" aria-label="Avbryt">✕</button></div>
+      </div>
+    </div>
+    <div id="gKlar" class="gklar dold"><div class="kort">
+      <span class="gbock"><svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+      <b id="gKlarRubrik" style="font-size:23px;font-weight:600">Högen är tom</b>
+      <span id="gKlarText" style="font-size:15px;color:rgba(245,245,229,.7)"></span>
+      <span id="gKlarDetalj" class="gliten" style="font-size:13px"></span>
+      <button id="gKlarTillbaka" class="pill" style="margin-top:12px">Tillbaka till loggen</button>
+    </div></div>
+  </div>
+  <div id="gFel" class="gfel dold"></div>
+  <template id="kameraIkon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></template>
 
   <!-- Bildvisare -->
   <div id="visare" class="dold">
