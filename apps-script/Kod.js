@@ -1,8 +1,11 @@
 /**
  * Kvittoappen – Kod.gs
- * VERSION 5.04  (heltal = etapp, decimaler = löpnummer inom etappen)
+ * VERSION 5.05  (heltal = etapp, decimaler = löpnummer inom etappen)
  *
  * Ändringar
+ * 5.05   – Kvittofilerna sparas direkt i mappen Kvitton (inga år- och månadsmappar). Filnamnet börjar
+ *          med ver.nr, så mappen sorteras i nummerordning. Undermapparna Avvisade och Övriga bilagor
+ *          skapas automatiskt om de saknas.
  * 5.04   – Granskning: belopp godtas med "kr", "SEK", "€" och mellanslag.
  *        – Ny åtgärd "nytt_underlag": en ny bild till ett avvisat kvitto läses av Claude och fyller
  *          i samma rad (samma ver.nr) med status Ej granskad. Den gamla bilden ligger kvar i
@@ -81,7 +84,7 @@
  *   MEJL_MINUTER       – valfri, 1, 5, 10, 15 eller 30 (standard 1). Kör "Starta mejlhämtning" efter ändring.
  */
 
-const VERSION = '5.04';
+const VERSION = '5.05';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const NYCKEL_DAGAR = 90;
 const FLIK = 'Kvitton';
@@ -206,7 +209,7 @@ function hamtaVersion() {
 
 function installera() {
   formatera(hamtaBlad(true));
-  kvittomapp();
+  sakerstallUndermappar(kvittomapp());
   const nyckel = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY');
   SpreadsheetApp.getUi().alert(nyckel
     ? 'Arket är klart. Mappen "Kvitton" finns i Min enhet och kan flyttas vart du vill.'
@@ -900,7 +903,8 @@ const MAPPTYP = 'application/vnd.google-apps.folder';
 
 function sparaFil(fil, t, vernr) {
   const datum = /^\d{4}-\d{2}-\d{2}$/.test(t.datum) ? t.datum : idag();
-  const mapp = undermapp(undermapp(kvittomapp(), datum.slice(0, 4)), datum.slice(5, 7));
+  const mapp = kvittomapp();
+  sakerstallUndermappar(mapp);
 
   const andelser = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'application/pdf': 'pdf' };
   const andelse = andelser[fil.mimeType] || 'bin';
@@ -918,6 +922,15 @@ function sparaAvvisad(fil, vernr) {
   const blob = Utilities.newBlob(Utilities.base64Decode(fil.data), fil.mimeType, namn);
   const f = Drive.Files.create({ name: namn, parents: [mapp] }, blob, { fields: 'id' });
   return { url: 'https://drive.google.com/file/d/' + f.id + '/view', namn: namn };
+}
+
+// Avvisade och Övriga bilagor ska alltid finnas i Kvitton, även tomma.
+function sakerstallUndermappar(mapp) {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('UNDERMAPPAR') === mapp) return;
+  undermapp(mapp, 'Avvisade');
+  undermapp(mapp, 'Övriga bilagor');
+  props.setProperty('UNDERMAPPAR', mapp);
 }
 
 function kvittomapp() {
