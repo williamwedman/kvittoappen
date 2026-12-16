@@ -1,8 +1,12 @@
 /**
  * Kvittoappen – Kod.gs
- * VERSION 5.03  (heltal = etapp, decimaler = löpnummer inom etappen)
+ * VERSION 5.04  (heltal = etapp, decimaler = löpnummer inom etappen)
  *
  * Ändringar
+ * 5.04   – Granskning: belopp godtas med "kr", "SEK", "€" och mellanslag.
+ *        – Ny åtgärd "nytt_underlag": en ny bild till ett avvisat kvitto läses av Claude och fyller
+ *          i samma rad (samma ver.nr) med status Ej granskad. Den gamla bilden ligger kvar i
+ *          Kvitton/Avvisade. Går den nya bilden inte heller att läsa sparas den också där.
  * 5.03   – Granskning: bara det senare av två liknande kvitton flaggas som möjlig dubblett.
  * 5.02   – Granskning: åtgärden "granska" ger alla kvitton med status Ej granskad eller
  *          Avvisad – fyll i (äldst först) med möjliga dubbletter och förslag på projekt.
@@ -77,7 +81,7 @@
  *   MEJL_MINUTER       – valfri, 1, 5, 10, 15 eller 30 (standard 1). Kör "Starta mejlhämtning" efter ändring.
  */
 
-const VERSION = '5.03';
+const VERSION = '5.04';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const NYCKEL_DAGAR = 90;
 const FLIK = 'Kvitton';
@@ -374,6 +378,11 @@ function doPost(e) {
         svar = Object.assign({ ok: true, version: VERSION }, sparaGranskning(req));
         break;
       }
+      case 'nytt_underlag': {
+        verifieraEnhetsnyckel(req.nyckel);
+        svar = Object.assign({ ok: true, version: VERSION }, nyttUnderlag(String(req.vernr || ''), req.fil || {}));
+        break;
+      }
       case 'bild': {
         verifieraEnhetsnyckel(req.nyckel);
         svar = Object.assign({ ok: true, version: VERSION }, hamtaBild(String(req.fileId || ''), !!req.original));
@@ -562,7 +571,8 @@ function sparaGranskning(req) {
       if (!(nyckel in f)) return;
       let v = f[nyckel];
       if (['brutto', 'beloppSek', 'moms25', 'moms12', 'moms6'].indexOf(nyckel) >= 0) {
-        v = (v === '' || v === null || v === undefined) ? '' : Math.round(Number(String(v).replace(/\s/g, '').replace(',', '.')) * 100) / 100;
+        v = (v === '' || v === null || v === undefined) ? '' : String(v).replace(/[^\d,.\-]/g, '').replace(',', '.');
+        v = v === '' ? '' : Math.round(Number(v) * 100) / 100;
         if (v !== '' && isNaN(v)) throw new Error('Ogiltigt belopp i ' + GRANSKA_FALT[nyckel] + '.');
       } else if (nyckel === 'utlagg') {
         v = !!v;
@@ -613,6 +623,66 @@ function sparaGranskning(req) {
     statusCell.setBackground(beslut === 'godkann' ? '#d9ead3' : '#eeeeee');
     blad.getRange(rad, k('Att kontrollera') + 1).setBackground(null);
     return { vernr: String(req.vernr), status: r[k('Status')] };
+  } finally {
+    las.releaseLock();
+  }
+}
+
+// Ny bild till ett avvisat kvitto. Samma ver.nr behålls; den gamla bilden ligger kvar i Avvisade.
+function nyttUnderlag(vernr, fil) {
+  fil.kalla = fil.kalla || 'Dator';
+  const logg = { fil: 'Nytt underlag ' + vernr + ': ' + (fil.namn || ''), modell: '', vernr: vernr, usage: null, ra: '' };
+  const nyckel = forKontroller(logg);
+  let t = {}, orsak = '';
+  try {
+    const svar = tolkaMedClaude([fil], nyckel, logg.modell, '', false);
+    logg.usage = svar.usage; logg.ra = svar.ra;
+    t = svar.tolkning || {};
+    orsak = avvisningsorsak(t);
+  } catch (e) {
+    orsak = 'Tekniskt fel vid läsningen: ' + String(e && e.message ? e.message : e);
+  }
+
+  const las = LockService.getScriptLock();
+  las.waitLock(30000);
+  try {
+    const blad = hamtaBlad();
+    const sista = sistaRad(blad);
+    const k = namn => KOLUMNER.indexOf(namn);
+    const lista = sista >= 2 ? blad.getRange(2, 1, sista - 1, 1).getDisplayValues().map(r => r[0]) : [];
+    const index = lista.indexOf(vernr);
+    if (index < 0) throw new Error('Hittar inte ' + vernr + ' i arket.');
+    const rad = index + 2;
+    const r = blad.getRange(rad, 1, 1, KOLUMNER.length).getValues()[0];
+    if (r[k('Status')] !== 'Avvisad – fyll i') throw new Error(vernr + ' är inte avvisat.');
+
+    if (orsak) {
+      sparaAvvisad(fil, vernr);
+      blad.getRange(rad, k('Kommentar') + 1).setValue('Nya bilden gick inte heller att läsa: ' + orsak + (r[k('Kommentar')] ? ' · ' + r[k('Kommentar')] : ''));
+      skrivLogg('Avvisad', logg, orsak);
+      return { avvisad: true, orsak: orsak, post: radTillPost(blad.getRange(rad, 1, 1, KOLUMNER.length).getValues()[0], k, '') };
+    }
+
+    normalisera(t);
+    t.saljare = befintligSaljare(blad, t.saljare);
+    const kontroller = kontrollera(t, blad);
+    const sparad = sparaFil(fil, t, vernr);
+    const moms = Math.round((t.moms_25 + t.moms_12 + t.moms_6) * 100) / 100;
+    const satt = { 'Datum': t.datum, 'Säljare': t.saljare, 'Brutto': t.brutto, 'Valuta': t.valuta,
+      'Belopp SEK': t.valuta === 'SEK' ? t.brutto : '', 'Status': 'Ej granskad', 'Att kontrollera': kontroller,
+      'Kommentar': [t.kommentar, 'Nytt underlag ersatte en oläslig bild.'].filter(Boolean).join(' · '),
+      'Kategori': t.kategori || '', 'Momstyp': t.momstyp || '', 'Netto': t.netto, 'Moms 25%': t.moms_25,
+      'Moms 12%': t.moms_12, 'Moms 6%': t.moms_6, 'Moms totalt': moms, 'Betalning': t.betalning_pa_kvittot || '',
+      'Privatköp': !!t.privatkop, 'Beskrivning': t.beskrivning || '', 'Momsreg.nr': t.momsreg_nr || '',
+      'Inläst': new Date(), 'Modell': logg.modell, 'Källa': fil.kalla };
+    Object.keys(satt).forEach(n => { r[k(n)] = satt[n]; });
+    blad.getRange(rad, 1, 1, KOLUMNER.length).setValues([r]);
+    blad.getRange(rad, k('Fil') + 1).setRichTextValue(
+      SpreadsheetApp.newRichTextValue().setText(sparad.namn).setLinkUrl(sparad.url).build());
+    blad.getRange(rad, k('Status') + 1).setBackground(null);
+    blad.getRange(rad, k('Att kontrollera') + 1).setBackground(kontroller ? '#fce8b2' : null);
+    skrivLogg('OK', logg, 'Nytt underlag. ' + kontroller);
+    return { avvisad: false, post: radTillPost(r, k, sparad.url) };
   } finally {
     las.releaseLock();
   }

@@ -1,6 +1,11 @@
 /*
   Kvittoappen – dator.js (datorsidan)
-  VERSION 5.02
+  VERSION 5.03
+  5.03 – Granskning: belopp godtas med kr, SEK och €. Valuta med förslag (SEK, EUR, USD, GBP, NOK).
+         Egen autofyll för projekt: hittar befintliga projekt oavsett ordningen på orden, Enter eller
+         Tab fyller i, "Nytt projekt" visas när inget matchar. Avvisade kvitton kan få en ny bild
+         (dra och släpp, välj fil eller klistra in) som läses av Claude och fyller i samma rad.
+         Laddningsanimation. Antalet att granska räknas ner direkt när man lämnar granskningen.
   5.02 – Ett makulerat kvitto tas bort som original för dubbletter längre fram i högen.
   5.01 – Granskningsvyn (etapp 5). Alla kvitton med status Ej granskad eller Avvisad – fyll i, äldst först.
          Godkänn (Enter), Hoppa över (→), Makulera med orsak, Esc tillbaka. Det godkända sparas i
@@ -15,7 +20,7 @@
          Senaste anpassar antalet rader efter fönstret, bläddras med pilar och uppdateras varje minut.
          Bildvisare för bilder och pdf. Samma inloggning som telefonappen.
 */
-const VERSION = '5.02';
+const VERSION = '5.03';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000;   // längsta sida i pixlar på bilder som skickas
@@ -527,7 +532,12 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && visareSyns
 
 const G = { poster: [], i: 0, orig: '', sess: null, sparKo: Promise.resolve(), bilder: {}, pdfUrlar: [], kategori: '', konto: '' };
 const fmt = n => (n === null || n === undefined || n === '') ? '' : Number(n).toFixed(2).replace('.', ',');
-const tal = s => { const v = String(s || '').replace(/\s/g, '').replace(',', '.'); return v === '' ? null : Number(v); };
+const tal = s => { const v = String(s || '').replace(/[^\d,.\-]/g, '').replace(',', '.'); return v === '' ? null : Number(v); };
+const LADDRING = '<div class="gladdring"><svg viewBox="51.2 51.2 409.6 409.6"><circle cx="256" cy="256" r="184" fill="none" stroke="rgba(245,245,229,.22)" stroke-width="24"/>'
+  + '<circle class="framsteg" cx="256" cy="256" r="184" fill="none" stroke="#F38E30" stroke-width="24" stroke-linecap="round" stroke-dasharray="1156.1" stroke-dashoffset="1156.1" transform="rotate(-90 256 256)"/>'
+  + '<path d="M193 146H319V358L308.5 344L298 358L287.5 344L277 358L266.5 344L256 358L245.5 344L235 358L224.5 344L214 358L203.5 344L193 358Z" fill="#F5F5E5"/>'
+  + '<g stroke-linecap="round" stroke-width="13"><path d="M216 192H296" stroke="#3A3A3A"/><path d="M216 226H265.6" stroke="#3A3A3A"/><path d="M216 260H296" stroke="#3A3A3A"/><path d="M216 308H296" stroke="#F38E30"/></g></svg><span>TEXT</span></div>';
+const laddring = text => LADDRING.replace('TEXT', text);
 const granskaSyns = () => !$('granskvy').classList.contains('dold');
 
 $('granska').onclick = oppnaGranskning;
@@ -539,6 +549,7 @@ async function oppnaGranskning() {
   $('granskvy').classList.remove('dold');
   ['gYta', 'gKlar'].forEach(id => $(id).classList.add('dold'));
   $('gLaddar').classList.remove('dold');
+  $('gLaddar').innerHTML = laddring('Hämtar kvitton…');
   G.sess = { godk: 0, andr: 0, mak: 0, hopp: 0 };
   try {
     const r = await anropa({ action: 'granska', nyckel: lagra.get('nyckel') });
@@ -549,7 +560,7 @@ async function oppnaGranskning() {
     G.poster = r.poster || [];
     G.i = 0;
     $('gMomstyp').innerHTML = '<option value="">Välj…</option>' + r.momstyper.map(m => '<option>' + m + '</option>').join('');
-    $('gProjektLista').innerHTML = r.projekt.map(p => '<option value="' + p.replace(/"/g, '&quot;') + '">').join('');
+    G.projekt = r.projekt || [];
     $('gKategori').innerHTML = '';
     r.kategorier.forEach(k => {
       const b = document.createElement('button');
@@ -566,7 +577,14 @@ async function oppnaGranskning() {
 
 function stangGranskning() {
   $('granskvy').classList.add('dold');
-  $('gLaddar').innerHTML = '<span class="gliten" style="font-size:14px">Hämtar kvitton…</span>';
+  // Antalet räknas ner direkt; den riktiga siffran hämtas i bakgrunden.
+  if (senasteData && G.sess) {
+    const kvar = Math.max(0, (senasteData.ogranskade || 0) - G.sess.godk - G.sess.mak);
+    senasteData.ogranskade = kvar;
+    $('antal').textContent = kvar;
+    $('antal').classList.toggle('dold', !kvar);
+    $('granskaText').textContent = kvar ? kvar + ' väntar på granskning' : 'Allt är granskat';
+  }
   G.pdfUrlar.forEach(u => URL.revokeObjectURL(u)); G.pdfUrlar = [];
   G.sparKo.then(() => laddaSenaste());
 }
@@ -596,7 +614,8 @@ function visaPost() {
   $('gDeltagare').value = p.deltagare; $('gSyfte').value = p.syfte;
   $('gKommentar').value = p.kommentar;
   $('gBeskrivning').value = p.beskrivning; $('gMomsreg').value = p.momsregnr;
-  $('gMomsRad').classList.add('dold'); $('gDetaljRad').classList.add('dold');
+  $('gMomsRad').classList.add('dold');
+  stangForslag();
 
   // Flagga överst
   const fl = $('gFlagga');
@@ -654,8 +673,7 @@ function uppdatera() {
   $('gReprRad').classList.toggle('dold', f.kategori !== 'Representation');
   $('gUtlaggRad').classList.toggle('dold', f.betalsatt !== 'Privat');
   $('gUtlaggText').textContent = 'Bocka i när du fört över ' + (sek ? fmt(brutto) + ' kr' : 'beloppet') + ' från företagskontot till dig själv.';
-  const beskr = [f.beskrivning, f.momsregnr ? 'Momsreg ' + f.momsregnr : ''].filter(Boolean).join(' · ');
-  $('gDetaljText').textContent = beskr || 'Ingen beskrivning';
+  $('gBruttoEtikett').textContent = sek ? 'Brutto' : 'Brutto (' + f.valuta + ')';
 
   const saknas = [];
   const krav = (id, villkor, namn) => { $(id).classList.toggle('mark', villkor); if (villkor) saknas.push(namn); };
@@ -669,7 +687,7 @@ function uppdatera() {
   if (f.kategori === 'Representation') { krav('gDeltagare', !f.deltagare, 'deltagare'); krav('gSyfte', !f.syfte, 'syfte'); }
   else { $('gDeltagare').classList.remove('mark'); $('gSyfte').classList.remove('mark'); }
   const p = aktuell();
-  $('gSaknas').textContent = saknas.length ? 'Fyll i ' + saknas.join(', ') + ' för att godkänna.' : '';
+  $('gSaknas').textContent = saknas.length && !(p && p.dubblett) ? 'Fyll i ' + saknas.join(', ') : '';
   $('gGodkann').disabled = !!saknas.length && !(p && p.dubblett);
   $('gBehall').disabled = !!saknas.length;
   return saknas;
@@ -677,7 +695,65 @@ function uppdatera() {
 ['gDatum', 'gSaljare', 'gBrutto', 'gValuta', 'gBeloppSek', 'gMomstyp', 'gM25', 'gM12', 'gM6', 'gDeltagare', 'gSyfte', 'gBeskrivning', 'gMomsreg', 'gUtlagg']
   .forEach(id => { $(id).addEventListener('input', uppdatera); $(id).addEventListener('change', uppdatera); });
 $('gMomsVisa').onclick = () => $('gMomsRad').classList.toggle('dold');
-$('gDetaljVisa').onclick = () => $('gDetaljRad').classList.toggle('dold');
+
+// ---------- Autofyll för projekt ----------
+// Hittar befintliga projekt där alla skrivna ord finns med, i valfri ordning.
+
+G.projekt = [];
+let forslag = [], forslagVal = -1;
+const projNyckel = s => String(s).toLowerCase().replace(/[^a-z0-9åäöæøü]/g, '');
+
+function visaForslag() {
+  const text = $('gProjekt').value.trim();
+  const ord = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const box = $('gForslag');
+  if (!ord.length) { stangForslag(); return; }
+  forslag = G.projekt.filter(p => ord.every(o => p.toLowerCase().indexOf(o) >= 0)).slice(0, 6);
+  forslagVal = forslag.length ? 0 : -1;
+  box.innerHTML = '';
+  forslag.forEach((p, i) => {
+    const d = document.createElement('div');
+    d.textContent = p;
+    d.onmousedown = e => { e.preventDefault(); valjForslag(i); };
+    box.append(d);
+  });
+  if (!forslag.some(p => projNyckel(p) === projNyckel(text))) {
+    const ny = document.createElement('div');
+    ny.className = 'ny';
+    ny.textContent = 'Nytt projekt: ' + text;
+    box.append(ny);
+  }
+  markeraForslag();
+  box.classList.remove('dold');
+}
+function markeraForslag() {
+  Array.from($('gForslag').children).forEach((d, i) => d.classList.toggle('v', i === forslagVal));
+}
+function valjForslag(i) {
+  if (forslag[i]) $('gProjekt').value = forslag[i];
+  stangForslag();
+}
+function stangForslag() { $('gForslag').classList.add('dold'); forslag = []; forslagVal = -1; }
+
+$('gProjekt').addEventListener('input', visaForslag);
+$('gProjekt').addEventListener('blur', () => {
+  // Samma projekt med annan stavning (stora/små bokstäver, mellanslag) får den befintliga stavningen.
+  const v = $('gProjekt').value.trim();
+  const traff = G.projekt.find(p => projNyckel(p) === projNyckel(v));
+  if (traff) $('gProjekt').value = traff;
+  setTimeout(stangForslag, 100);
+});
+$('gProjekt').addEventListener('keydown', e => {
+  const oppen = !$('gForslag').classList.contains('dold') && forslag.length;
+  if (e.key === 'ArrowDown' && oppen) { e.preventDefault(); forslagVal = Math.min(forslag.length - 1, forslagVal + 1); markeraForslag(); }
+  else if (e.key === 'ArrowUp' && oppen) { e.preventDefault(); forslagVal = Math.max(0, forslagVal - 1); markeraForslag(); }
+  else if ((e.key === 'Enter' || e.key === 'Tab') && oppen && forslagVal >= 0) {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); }
+    valjForslag(forslagVal);
+  } else if (e.key === 'Escape' && !$('gForslag').classList.contains('dold')) {
+    e.stopPropagation(); stangForslag();
+  }
+});
 
 // ---------- Bilder i granskningen ----------
 
@@ -699,13 +775,14 @@ function forladda(p) {
 function visaBilder(p) {
   const yta = $('gBild');
   yta.innerHTML = '';
+  if (p.status === 'Avvisad – fyll i') yta.append(nyBildRad());
   const rutor = [{ fileId: p.fileId, etikett: p.dubblett ? 'Det här · ' + p.vernr + ' · ' + (p.kalla || '') : '' }];
   if (p.dubblett) rutor.push({ fileId: p.dubblett.fileId, etikett: 'Tidigare · ' + p.dubblett.vernr + ' · ' + (p.dubblett.kalla || '') });
   rutor.forEach(rr => {
     const ruta = document.createElement('div');
     ruta.className = 'gruta';
     if (rr.etikett) { const e = document.createElement('span'); e.className = 'getikett'; e.textContent = rr.etikett; ruta.append(e); }
-    const laddar = document.createElement('span'); laddar.className = 'gladdar'; laddar.textContent = 'Hämtar bilden…';
+    const laddar = document.createElement('div'); laddar.innerHTML = laddring('Hämtar bilden…');
     ruta.append(laddar);
     yta.append(ruta);
     hamtaBildData(rr.fileId).then(r => {
@@ -721,9 +798,76 @@ function visaBilder(p) {
         img.onclick = () => zooma(img.src);
         ruta.append(img);
       }
-    }).catch(e => { laddar.textContent = rr.fileId ? 'Bilden kunde inte hämtas: ' + e.message : 'Ingen fil kopplad till raden.'; });
+    }).catch(e => { laddar.className = 'gladdar'; laddar.textContent = rr.fileId ? 'Bilden kunde inte hämtas: ' + e.message : 'Ingen fil kopplad till raden.'; });
   });
 }
+
+// ---------- Ny bild till ett avvisat kvitto ----------
+
+function arAvvisad() { const p = aktuell(); return !!p && p.status === 'Avvisad – fyll i' && !$('gYta').classList.contains('dold'); }
+
+function nyBildRad() {
+  const rad = document.createElement('div');
+  rad.className = 'gnybild';
+  rad.innerHTML = '<span>Släpp eller klistra in en ny bild här</span>';
+  const b = document.createElement('button');
+  b.className = 'pill'; b.style.padding = '8px 16px'; b.textContent = 'Välj fil';
+  b.onclick = () => $('gNyFil').click();
+  rad.append(b);
+  return rad;
+}
+$('gNyFil').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) nyBild(f, false); };
+
+async function nyBild(f, inklistrad) {
+  const p = aktuell();
+  if (!p) return;
+  let namn = f.name;
+  if (inklistrad && f.type.indexOf('image/') === 0 && (!f.name || /^image\.\w+$/i.test(f.name))) {
+    namn = 'Skärmdump ' + tidsstampel() + '.' + (f.type.split('/')[1] || 'png');
+    sparaLokalt(namn, f);
+  }
+  $('gBild').innerHTML = '<div class="gruta">' + laddring('Claude läser den nya bilden…') + '</div>';
+  try {
+    const fil = await forbered(f, namn);
+    fil.kalla = 'Dator';
+    const r = await anropa({ action: 'nytt_underlag', nyckel: lagra.get('nyckel'), vernr: p.vernr, fil: fil });
+    if (!r.ok) throw new Error(r.fel);
+    if (aktuell() !== p) return;
+    if (r.avvisad) {
+      p.kommentar = r.post ? r.post.kommentar : p.kommentar;
+      visaPost();
+      visaFel('Den nya bilden gick inte heller att läsa: ' + r.orsak);
+      return;
+    }
+    Object.assign(p, r.post);
+    delete p.fel;
+    visaPost();
+  } catch (e) {
+    visaPost();
+    visaFel('Den nya bilden kunde inte läsas in: ' + e.message);
+  }
+}
+
+// Dra och släpp när granskningen är öppen: bara på bilden, och bara för avvisade kvitton.
+document.addEventListener('dragover', e => {
+  if (!granskaSyns()) return;
+  e.preventDefault();
+  const pa = arAvvisad() && $('gBild').contains(e.target);
+  e.dataTransfer.dropEffect = pa ? 'copy' : 'none';
+  $('gBild').classList.toggle('drar', pa);
+});
+document.addEventListener('dragleave', e => { if (granskaSyns() && !$('gBild').contains(e.relatedTarget)) $('gBild').classList.remove('drar'); });
+document.addEventListener('drop', e => {
+  if (!granskaSyns()) return;
+  e.preventDefault();
+  $('gBild').classList.remove('drar');
+  if (arAvvisad() && $('gBild').contains(e.target) && e.dataTransfer.files[0]) nyBild(e.dataTransfer.files[0], false);
+});
+document.addEventListener('paste', e => {
+  if (!granskaSyns() || !arAvvisad()) return;
+  const f = (e.clipboardData && e.clipboardData.files || [])[0];
+  if (f) { e.preventDefault(); nyBild(f, true); }
+});
 
 function zooma(src) {
   const z = document.createElement('div');
@@ -766,6 +910,7 @@ function beslut(typ, orsak) {
   if (typ === 'makulera') G.poster.forEach(q => { if (q.dubblett && q.dubblett.vernr === p.vernr) delete q.dubblett; });
   const andrad = JSON.stringify(falt) !== G.orig;
   if (typ === 'godkann') { G.sess.godk++; if (andrad) G.sess.andr++; } else G.sess.mak++;
+  if (falt.projekt && G.projekt.indexOf(falt.projekt) < 0) { G.projekt.push(falt.projekt); G.projekt.sort(); }
   delete p.fel;
   G.sparKo = G.sparKo.then(() => anropa({ action: 'granska_spara', nyckel: lagra.get('nyckel'), vernr: p.vernr, beslut: typ, orsak: orsak || '', falt: falt }))
     .then(r => {
