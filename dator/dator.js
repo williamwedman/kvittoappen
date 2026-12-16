@@ -1,6 +1,8 @@
 /*
   Kvittoappen – dator.js (datorsidan)
-  VERSION 5.04
+  VERSION 5.05
+  5.05 – Granskning: "Kvitto 3 av 10" överst. Inklistrade skärmdumpar sparas bara lokalt om de inte
+         kunde sparas i Drive (ingen spara-ruta i onödan).
   5.04 – Utländsk valuta: brutto och valuta låsta som på kvittot ("ändra" låser upp), markören
          i Belopp SEK. Enter på "Högen är tom" går tillbaka till Kvittologg.
   5.03 – Granskning: belopp godtas med kr, SEK och €. Valuta med förslag (SEK, EUR, USD, GBP, NOK).
@@ -22,7 +24,7 @@
          Senaste anpassar antalet rader efter fönstret, bläddras med pilar och uppdateras varje minut.
          Bildvisare för bilder och pdf. Samma inloggning som telefonappen.
 */
-const VERSION = '5.04';
+const VERSION = '5.05';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000;   // längsta sida i pixlar på bilder som skickas
@@ -177,9 +179,9 @@ async function taEmot(filer, inklistrat) {
   const poster = filer.map(f => {
     const skarmdump = inklistrat && f.type.indexOf('image/') === 0 && (!f.name || /^image\.\w+$/i.test(f.name));
     const namn = skarmdump ? 'Skärmdump ' + tidsstampel() + '.' + (f.type.split('/')[1] || 'png') : f.name;
-    const post = { id: ++postId, namn: namn, konto: valtKonto, status: 'forbereds', text: '', fil: null };
+    const post = { id: ++postId, namn: namn, konto: valtKonto, status: 'forbereds', text: '', fil: null,
+                   kopia: skarmdump ? f : null };   // skärmdumpar sparas lokalt bara om de inte kunde sparas
     ko.push(post);
-    if (skarmdump) sparaLokalt(namn, f);
     return { post: post, f: f };
   });
   ritaKo();
@@ -276,6 +278,7 @@ async function bearbeta() {
       } catch (e) {
         post.status = 'fel';
         post.text = 'Inte sparat: ' + e.message;
+        if (post.kopia) { sparaLokalt(post.namn, post.kopia); post.kopia = null; post.text += ' En kopia ligger i Hämtade filer.'; }
       }
       ritaKo();
     }
@@ -561,6 +564,7 @@ async function oppnaGranskning() {
     }
     G.poster = r.poster || [];
     G.i = 0;
+    G.totalt = G.poster.length;
     $('gMomstyp').innerHTML = '<option value="">Välj…</option>' + r.momstyper.map(m => '<option>' + m + '</option>').join('');
     G.projekt = r.projekt || [];
     $('gKategori').innerHTML = '';
@@ -595,6 +599,7 @@ function aktuell() { return G.poster[G.i]; }
 
 function visaPost() {
   const p = aktuell();
+  $('gRakning').textContent = 'Kvitto ' + Math.min(G.i + 1, G.totalt) + ' av ' + G.totalt;
   $('gYta').classList.remove('dold');
   $('gKlar').classList.add('dold');
   avbrytMakulera();
@@ -680,7 +685,8 @@ function uppdatera() {
   $('gReprRad').classList.toggle('dold', f.kategori !== 'Representation');
   $('gUtlaggRad').classList.toggle('dold', f.betalsatt !== 'Privat');
   $('gUtlaggText').textContent = 'Bocka i när du fört över ' + (sek ? fmt(brutto) + ' kr' : 'beloppet') + ' från företagskontot till dig själv.';
-  $('gBruttoEtikett').textContent = sek ? 'Brutto' : 'Brutto (' + f.valuta + ')' + ($('gBrutto').readOnly ? ' · från kvittot' : '');
+  $('gBruttoEtikett').textContent = sek ? 'Brutto' : 'Brutto (' + f.valuta + ')';
+  $('gBrutto').title = $('gBrutto').readOnly ? 'Som på kvittot. Klicka på ändra om Claude läst fel.' : '';
 
   const saknas = [];
   const krav = (id, villkor, namn) => { $(id).classList.toggle('mark', villkor); if (villkor) saknas.push(namn); };
@@ -833,10 +839,8 @@ async function nyBild(f, inklistrad) {
   const p = aktuell();
   if (!p) return;
   let namn = f.name;
-  if (inklistrad && f.type.indexOf('image/') === 0 && (!f.name || /^image\.\w+$/i.test(f.name))) {
-    namn = 'Skärmdump ' + tidsstampel() + '.' + (f.type.split('/')[1] || 'png');
-    sparaLokalt(namn, f);
-  }
+  const skarmdump = inklistrad && f.type.indexOf('image/') === 0 && (!f.name || /^image\.\w+$/i.test(f.name));
+  if (skarmdump) namn = 'Skärmdump ' + tidsstampel() + '.' + (f.type.split('/')[1] || 'png');
   $('gBild').innerHTML = '<div class="gruta">' + laddring('Claude läser den nya bilden…') + '</div>';
   try {
     const fil = await forbered(f, namn);
@@ -855,7 +859,8 @@ async function nyBild(f, inklistrad) {
     visaPost();
   } catch (e) {
     visaPost();
-    visaFel('Den nya bilden kunde inte läsas in: ' + e.message);
+    if (skarmdump) sparaLokalt(namn, f);
+    visaFel('Den nya bilden kunde inte läsas in: ' + e.message + (skarmdump ? ' En kopia ligger i Hämtade filer.' : ''));
   }
 }
 
@@ -953,6 +958,7 @@ function nasta() {
 }
 
 function visaKlar() {
+  $('gRakning').textContent = '';
   $('gYta').classList.add('dold');
   $('gKlar').classList.remove('dold');
   const s = G.sess, n = s.godk + s.mak;
