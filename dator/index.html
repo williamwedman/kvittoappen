@@ -1,7 +1,9 @@
 <!DOCTYPE html>
 <!--
   Kvittoappen – dator/index.html (datorsidan)
-  VERSION 3.02
+  VERSION 5.01
+  5.01 – Granskningsvyn: ett kvitto i taget, bilden till vänster och fälten till höger.
+         Godkänn (Enter), Hoppa över (→), Makulera med orsak. Dubbletter visas bredvid varandra.
   3.02 – Källa och belopp i fasta kolumner i Senaste. Kortare sidfot i Skickas nu.
   3.01 – Första versionen. Dra och släpp eller välj bilder och pdf, klistra in skärmdumpar (Cmd+V),
          kontoval Privat / – / Företag, listan "Skickas nu", Senaste med pilar och bildvisare.
@@ -122,6 +124,76 @@
     #googleKnapp { margin-top: 18px; }
     #inloggningsfel { margin-top: 10px; color: var(--rod); }
 
+
+    /* ---------- Granskning ---------- */
+    #granska:not(:disabled) { opacity: 1; cursor: pointer; } #granska:not(:disabled):hover { background: rgba(245,245,229,.09); }
+    #granskvy { position: fixed; inset: 0; z-index: 35; display: flex; flex-direction: column;
+                background: radial-gradient(ellipse at 50% -20%, rgba(243,142,48,.10), transparent 55%), #2f2f2f; }
+    .gtopp { display: flex; align-items: center; justify-content: space-between; padding: 22px 40px; }
+    .gtopp .logo svg { width: 34px; height: 34px; }
+    .gstang { display: flex; align-items: center; gap: 8px; font-size: 14px; color: rgba(245,245,229,.75); padding: 9px 16px; border-radius: 20px; background: rgba(245,245,229,.07); }
+    .gstang:hover { background: rgba(245,245,229,.13); }
+    .gyta { flex: 1; display: grid; grid-template-columns: 1.15fr 1fr; gap: 32px; padding: 0 40px 28px; min-height: 0; transition: opacity .18s, transform .22s; }
+    .gyta.ut { opacity: 0; transform: translateX(-40px); }
+    .gyta.in { opacity: 0; transform: translateX(30px); transition: none; }
+    .gbild { position: relative; border-radius: 22px; background: #242424; display: flex; align-items: stretch; justify-content: center; gap: 18px; padding: 44px 24px 24px; min-height: 0; overflow: hidden; }
+    .gruta { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 0; }
+    .gruta img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.5); cursor: zoom-in; }
+    .gruta iframe { width: 100%; height: 100%; border: 0; border-radius: 8px; background: #fff; }
+    .gruta .getikett { position: absolute; top: -30px; left: 0; right: 0; text-align: center; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: rgba(245,245,229,.55); }
+    .gruta .gladdar { font-size: 13px; color: rgba(245,245,229,.45); }
+    .gzoom { position: fixed; inset: 0; z-index: 45; background: rgba(15,15,15,.96); overflow: auto; cursor: zoom-out; }
+    .gzoom img { display: block; margin: 20px auto; max-width: none; }
+    .gpanel { display: flex; flex-direction: column; min-height: 0; }
+    .grubrik b { display: block; font-size: 24px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .grubrik small { font-size: 13px; color: rgba(245,245,229,.55); }
+    .gflagga { margin-top: 12px; padding: 10px 14px; border-radius: 12px; font-size: 13px; line-height: 1.45;
+               background: rgba(243,142,48,.14); border: 1px solid rgba(243,142,48,.35); color: #f7c28f; }
+    .gflagga.gron { background: rgba(127,191,127,.10); border-color: rgba(127,191,127,.3); color: #b5dbb5; }
+    .gflagga.rod { background: rgba(224,106,95,.13); border-color: rgba(224,106,95,.4); color: #f0b0a8; }
+    .gfalt { margin-top: 14px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; min-height: 0; padding-right: 4px; }
+    .grad2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } .grad3 { display: grid; grid-template-columns: 1.2fr .6fr 1.2fr; gap: 12px; }
+    .gf { display: flex; flex-direction: column; gap: 5px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: rgba(245,245,229,.5); min-width: 0; }
+    .gin { height: 40px; border-radius: 10px; background: rgba(245,245,229,.06); border: 1px solid rgba(245,245,229,.14); padding: 0 12px;
+           font: inherit; font-size: 14.5px; font-weight: 500; color: var(--beige); text-transform: none; letter-spacing: 0; width: 100%; outline: none; }
+    .gin:focus { border-color: rgba(245,245,229,.45); }
+    .gin.mark { border-color: var(--orange); background: rgba(243,142,48,.08); }
+    .gin:disabled { opacity: .5; }
+    .gin::placeholder { color: rgba(245,245,229,.32); }
+    select.gin { appearance: none; background-image: linear-gradient(45deg, transparent 50%, #F5F5E5 50%), linear-gradient(135deg, #F5F5E5 50%, transparent 50%);
+                 background-position: calc(100% - 18px) 17px, calc(100% - 13px) 17px; background-size: 5px 5px; background-repeat: no-repeat; }
+    select.gin option { background: #3A3A3A; }
+    .gseg { display: flex; height: 40px; border-radius: 20px; padding: 3px; background: rgba(30,30,30,.38); border: 1px solid rgba(245,245,229,.18); width: 240px; }
+    .gseg button { flex: 1; border-radius: 17px; font-weight: 600; font-size: 14px; text-transform: none; letter-spacing: 0; }
+    .gseg button.v { background: var(--orange); color: var(--mork); }
+    .gkontorad { display: flex; align-items: center; gap: 14px; }
+    .gliten { font-size: 12px; color: rgba(245,245,229,.45); text-transform: none; letter-spacing: 0; font-weight: 500; }
+    .glank { font-size: 12px; color: rgba(245,245,229,.65); text-decoration: underline; }
+    .gchips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .gchip { font-size: 12.5px; font-weight: 600; padding: 6px 11px; border-radius: 15px; background: rgba(245,245,229,.06); border: 1px solid rgba(245,245,229,.12);
+             color: rgba(245,245,229,.75); text-transform: none; letter-spacing: 0; }
+    .gchip:hover { background: rgba(245,245,229,.12); } .gchip.v { background: var(--orange); border-color: var(--orange); color: var(--mork); }
+    .gchips.mark .gchip { border-color: rgba(243,142,48,.5); }
+    .gutlagg { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 12px; background: rgba(245,245,229,.05); border: 1px dashed rgba(245,245,229,.2);
+               font-size: 13.5px; color: rgba(245,245,229,.8); cursor: pointer; }
+    .gutlagg input { width: 20px; height: 20px; accent-color: var(--orange); }
+    .gknappar, .gmakrad { margin-top: auto; padding-top: 16px; display: flex; gap: 10px; align-items: center; }
+    .k2 { height: 50px; padding: 0 20px; border-radius: 25px; display: flex; align-items: center; gap: 8px; font-size: 14.5px; font-weight: 600;
+          background: rgba(245,245,229,.07); border: 1px solid rgba(245,245,229,.12); white-space: nowrap; }
+    .k2:hover { background: rgba(245,245,229,.13); } .k2.rod { color: #f0a39b; }
+    .gok { margin-left: auto; height: 56px; padding: 0 30px; border-radius: 28px; display: flex; align-items: center; gap: 12px; font-size: 16px; font-weight: 700;
+           background: var(--beige); color: var(--mork); box-shadow: 0 6px 20px rgba(0,0,0,.3); white-space: nowrap; }
+    .gok:disabled { opacity: .45; cursor: default; }
+    .gok kbd, .k2 kbd { font-family: inherit; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: rgba(58,58,58,.12); }
+    .k2 kbd { background: rgba(245,245,229,.1); }
+    .gmakrad .gin { flex: 1; height: 50px; border-radius: 25px; padding: 0 20px; }
+    .gsaknas { font-size: 12.5px; color: #f7c28f; min-height: 16px; }
+    .gfel { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 46; max-width: 640px; padding: 12px 20px; border-radius: 16px;
+            background: rgba(170,40,35,.92); font-size: 14px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+    .gklar { flex: 1; display: flex; align-items: center; justify-content: center; padding-bottom: 80px; }
+    .gklar .kort { width: 520px; padding: 44px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+    .gbock { width: 84px; height: 84px; border-radius: 50%; background: rgba(127,191,127,.16); color: var(--gron); display: flex; align-items: center; justify-content: center; }
+    @media (max-width: 900px) { .gyta { grid-template-columns: 1fr; overflow-y: auto; } .gbild { min-height: 55vh; } }
     @media (max-width: 900px) { main { grid-template-columns: 1fr; } .topp { grid-template-columns: 1fr; gap: 14px; justify-items: center; } .anv { justify-self: center; text-align: center; } }
   </style>
 </head>
@@ -168,9 +240,9 @@
       </div>
 
       <div class="hoger">
-        <button id="granska" class="kort" disabled>
+        <button id="granska" class="kort">
           <span class="ik"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
-          <span><b>Granska kvitton</b><small>Kommer i en senare etapp</small></span>
+          <span><b>Granska kvitton</b><small id="granskaText">Hämtar…</small></span>
           <span id="antal" class="dold">0</span>
         </button>
         <h2>Senaste</h2>
@@ -185,6 +257,53 @@
     <div id="dragText">Släpp för att läsa in</div>
     <div id="dragKonto"></div>
   </div></div>
+
+  <!-- Granskning -->
+  <div id="granskvy" class="dold">
+    <div class="gtopp"><div class="logo"><svg><use href="#ikon"/></svg>Granskning</div>
+      <button id="gStang" class="gstang">✕ Tillbaka till Kvittologg <kbd style="font-size:11px;opacity:.6">Esc</kbd></button></div>
+    <div id="gLaddar" class="gklar"><span class="gliten" style="font-size:14px">Hämtar kvitton…</span></div>
+    <div id="gYta" class="gyta dold">
+      <div id="gBild" class="gbild"></div>
+      <div class="gpanel">
+        <div class="grubrik"><b id="gRubrik"></b><small id="gUnder"></small></div>
+        <div id="gFlagga" class="gflagga"></div>
+        <div class="gfalt">
+          <label class="gf">Konto<span class="gkontorad"><span id="gKonto" class="gseg"><button data-v="Privat">Privat</button><button data-v="Företag">Företag</button></span><span id="gBetalning" class="gliten"></span></span></label>
+          <label id="gUtlaggRad" class="gutlagg dold"><input id="gUtlagg" type="checkbox"><span><b style="color:#F5F5E5">Utlägg reglerat</b><br><span id="gUtlaggText" class="gliten"></span></span></label>
+          <div class="grad2"><label class="gf">Datum<input id="gDatum" class="gin" placeholder="ÅÅÅÅ-MM-DD"></label><label class="gf">Säljare<input id="gSaljare" class="gin"></label></div>
+          <div class="grad3"><label class="gf">Brutto<input id="gBrutto" class="gin" inputmode="decimal"></label><label class="gf">Valuta<input id="gValuta" class="gin" maxlength="3"></label><label class="gf">Belopp SEK<input id="gBeloppSek" class="gin" inputmode="decimal" placeholder="enligt kontoutdraget"></label></div>
+          <div class="grad2"><label class="gf">Momstyp<select id="gMomstyp" class="gin"></select></label><label class="gf">Projekt / kund<input id="gProjekt" class="gin" list="gProjektLista" placeholder="Välj eller skriv…"><datalist id="gProjektLista"></datalist></label></div>
+          <span class="gliten"><span id="gMomsText"></span> · <button id="gMomsVisa" class="glank" type="button">Visa momssatser</button></span>
+          <div id="gMomsRad" class="grad3 dold"><label class="gf">Moms 25 %<input id="gM25" class="gin" inputmode="decimal"></label><label class="gf">Moms 12 %<input id="gM12" class="gin" inputmode="decimal"></label><label class="gf">Moms 6 %<input id="gM6" class="gin" inputmode="decimal"></label></div>
+          <div class="gf">Kategori<div id="gKategori" class="gchips"></div></div>
+          <div id="gReprRad" class="grad2 dold"><label class="gf">Deltagare<input id="gDeltagare" class="gin" placeholder="Namn, företag"></label><label class="gf">Syfte<input id="gSyfte" class="gin" placeholder="Vad mötet gällde"></label></div>
+          <label class="gf">Kommentar<input id="gKommentar" class="gin"></label>
+          <span class="gliten"><span id="gDetaljText"></span> · <button id="gDetaljVisa" class="glank" type="button">ändra</button></span>
+          <div id="gDetaljRad" class="grad2 dold"><label class="gf">Beskrivning<input id="gBeskrivning" class="gin"></label><label class="gf">Momsreg.nr<input id="gMomsreg" class="gin"></label></div>
+        </div>
+        <div id="gSaknas" class="gsaknas"></div>
+        <div id="gKnappar" class="gknappar">
+          <button id="gMakulera" class="k2 rod">Makulera</button>
+          <button id="gHoppa" class="k2">Hoppa över <kbd>→</kbd></button>
+          <button id="gBehall" class="k2 dold" style="margin-left:auto">Behåll båda</button>
+          <button id="gGodkann" class="gok">Godkänn <kbd>Enter</kbd></button>
+        </div>
+        <div id="gMakRad" class="gmakrad dold">
+          <input id="gOrsak" class="gin" placeholder="Varför makuleras kvittot?">
+          <button id="gMakOk" class="k2 rod">Makulera</button><button id="gMakAvbryt" class="k2">Avbryt</button>
+        </div>
+      </div>
+    </div>
+    <div id="gKlar" class="gklar dold"><div class="kort">
+      <span class="gbock"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+      <b id="gKlarRubrik" style="font-size:26px;font-weight:600">Högen är tom</b>
+      <span id="gKlarText" style="font-size:15px;color:rgba(245,245,229,.7)"></span>
+      <span id="gKlarDetalj" class="gliten" style="font-size:13px"></span>
+      <button id="gKlarTillbaka" class="gok" style="margin:14px 0 0">Tillbaka till Kvittologg</button>
+    </div></div>
+  </div>
+  <div id="gFel" class="gfel dold"></div>
 
   <!-- Bildvisare -->
   <div id="visare" class="dold">

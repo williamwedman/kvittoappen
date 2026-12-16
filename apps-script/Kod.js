@@ -1,8 +1,13 @@
 /**
  * Kvittoappen – Kod.gs
- * VERSION 5.01  (heltal = etapp, decimaler = löpnummer inom etappen)
+ * VERSION 5.02  (heltal = etapp, decimaler = löpnummer inom etappen)
  *
  * Ändringar
+ * 5.02   – Granskning: åtgärden "granska" ger alla kvitton med status Ej granskad eller
+ *          Avvisad – fyll i (äldst först) med möjliga dubbletter och förslag på projekt.
+ *          Åtgärden "granska_spara" skriver ändrade fält och sätter Godkänd eller Makulerad
+ *          och dagens datum i Granskad. Netto och moms totalt räknas om. Kontroller: datum,
+ *          säljare, belopp SEK vid utländsk valuta, deltagare och syfte vid representation.
  * 5.01   – Etapp 5 (granskning), första steget: ny kolumnordning i arket. Viktigast först
  *          (ver.nr, datum, säljare, belopp, status, granskad, källa), beskrivning, betalsätt och
  *          projekt längre åt höger. Ny kolumn "Betalning" (t.ex. kort ****5763, Swish, Klarna)
@@ -71,7 +76,7 @@
  *   MEJL_MINUTER       – valfri, 1, 5, 10, 15 eller 30 (standard 1). Kör "Starta mejlhämtning" efter ändring.
  */
 
-const VERSION = '5.01';
+const VERSION = '5.02';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const NYCKEL_DAGAR = 90;
 const FLIK = 'Kvitton';
@@ -358,6 +363,16 @@ function doPost(e) {
           hamtaLogg(Math.min(Number(req.antal) || 6, 50), Math.max(0, Number(req.start) || 0)));
         break;
       }
+      case 'granska': {
+        verifieraEnhetsnyckel(req.nyckel);
+        svar = Object.assign({ ok: true, version: VERSION }, hamtaGranskning());
+        break;
+      }
+      case 'granska_spara': {
+        verifieraEnhetsnyckel(req.nyckel);
+        svar = Object.assign({ ok: true, version: VERSION }, sparaGranskning(req));
+        break;
+      }
       case 'bild': {
         verifieraEnhetsnyckel(req.nyckel);
         svar = Object.assign({ ok: true, version: VERSION }, hamtaBild(String(req.fileId || ''), !!req.original));
@@ -464,6 +479,139 @@ function hamtaLogg(antal, start) {
     };
   });
   return { ogranskade: ogranskade, totalt: index.length, start: start, poster: poster };
+}
+
+// ---------- Granskning ----------
+
+const GRANSKA_FALT = {             // fält i granskningsvyn → kolumn i arket
+  datum: 'Datum', saljare: 'Säljare', brutto: 'Brutto', valuta: 'Valuta', beloppSek: 'Belopp SEK',
+  kategori: 'Kategori', momstyp: 'Momstyp', moms25: 'Moms 25%', moms12: 'Moms 12%', moms6: 'Moms 6%',
+  betalsatt: 'Betalsätt', utlagg: 'Utlägg reglerat', projekt: 'Projekt/kund',
+  deltagare: 'Repr. deltagare', syfte: 'Repr. syfte', kommentar: 'Kommentar',
+  beskrivning: 'Beskrivning', momsregnr: 'Momsreg.nr'
+};
+
+function radTillPost(r, k, lank) {
+  const datum = r[k('Datum')] instanceof Date
+    ? Utilities.formatDate(r[k('Datum')], 'Europe/Stockholm', 'yyyy-MM-dd') : String(r[k('Datum')] || '');
+  const tal = v => (v === '' || v === null) ? null : Number(v);
+  const m = String(lank || '').match(/\/d\/([^/]+)/);
+  return {
+    vernr: String(r[k('Ver.nr')]), datum: datum, saljare: String(r[k('Säljare')] || ''),
+    brutto: tal(r[k('Brutto')]), valuta: String(r[k('Valuta')] || ''), beloppSek: tal(r[k('Belopp SEK')]),
+    status: String(r[k('Status')] || ''), kalla: String(r[k('Källa')] || ''),
+    kontrollera: String(r[k('Att kontrollera')] || ''), kommentar: String(r[k('Kommentar')] || ''),
+    kategori: String(r[k('Kategori')] || ''), momstyp: String(r[k('Momstyp')] || ''),
+    netto: tal(r[k('Netto')]), moms25: tal(r[k('Moms 25%')]), moms12: tal(r[k('Moms 12%')]), moms6: tal(r[k('Moms 6%')]),
+    betalsatt: String(r[k('Betalsätt')] || ''), betalning: String(r[k('Betalning')] || ''),
+    utlagg: r[k('Utlägg reglerat')] === true, projekt: String(r[k('Projekt/kund')] || ''),
+    privatkop: r[k('Privatköp')] === true, deltagare: String(r[k('Repr. deltagare')] || ''),
+    syfte: String(r[k('Repr. syfte')] || ''), beskrivning: String(r[k('Beskrivning')] || ''),
+    momsregnr: String(r[k('Momsreg.nr')] || ''), fileId: m ? m[1] : ''
+  };
+}
+
+function hamtaGranskning() {
+  const blad = hamtaBlad();
+  const sista = sistaRad(blad);
+  const k = namn => KOLUMNER.indexOf(namn);
+  const tomt = { poster: [], kategorier: KATEGORIER, momstyper: MOMSTYPER, projekt: [] };
+  if (sista < 2) return tomt;
+  const varden = blad.getRange(2, 1, sista - 1, KOLUMNER.length).getValues();
+  const lankar = blad.getRange(2, k('Fil') + 1, sista - 1, 1).getRichTextValues();
+  const alla = varden.map((r, i) => r[k('Ver.nr')] ? radTillPost(r, k, lankar[i][0] ? lankar[i][0].getLinkUrl() : '') : null)
+    .filter(Boolean);
+
+  const projekt = {};
+  alla.forEach(p => { if (p.projekt) projekt[p.projekt] = true; });
+
+  const poster = alla.filter(p => p.status === 'Ej granskad' || p.status === 'Avvisad – fyll i');
+  poster.forEach(p => {
+    if (!p.datum || p.brutto === null) return;
+    const annan = alla.find(q => q.vernr !== p.vernr && q.status !== 'Makulerad' && q.datum === p.datum
+      && q.valuta.toUpperCase() === p.valuta.toUpperCase() && Math.abs((q.brutto || 0) - p.brutto) < 0.01);
+    if (annan) p.dubblett = { vernr: annan.vernr, saljare: annan.saljare, status: annan.status, kalla: annan.kalla, fileId: annan.fileId };
+  });
+  tomt.poster = poster;
+  tomt.projekt = Object.keys(projekt).sort();
+  return tomt;
+}
+
+function sparaGranskning(req) {
+  const beslut = req.beslut;
+  if (beslut !== 'godkann' && beslut !== 'makulera') throw new Error('Okänt beslut.');
+  const f = req.falt || {};
+  const las = LockService.getScriptLock();
+  las.waitLock(30000);
+  try {
+    const blad = hamtaBlad();
+    const sista = sistaRad(blad);
+    const k = namn => KOLUMNER.indexOf(namn);
+    const vernrLista = sista >= 2 ? blad.getRange(2, 1, sista - 1, 1).getDisplayValues().map(r => r[0]) : [];
+    const index = vernrLista.indexOf(String(req.vernr));
+    if (index < 0) throw new Error('Hittar inte ' + req.vernr + ' i arket.');
+    const rad = index + 2;
+    const r = blad.getRange(rad, 1, 1, KOLUMNER.length).getValues()[0];
+
+    // Ändrade fält in i raden
+    Object.keys(GRANSKA_FALT).forEach(nyckel => {
+      if (!(nyckel in f)) return;
+      let v = f[nyckel];
+      if (['brutto', 'beloppSek', 'moms25', 'moms12', 'moms6'].indexOf(nyckel) >= 0) {
+        v = (v === '' || v === null || v === undefined) ? '' : Math.round(Number(String(v).replace(/\s/g, '').replace(',', '.')) * 100) / 100;
+        if (v !== '' && isNaN(v)) throw new Error('Ogiltigt belopp i ' + GRANSKA_FALT[nyckel] + '.');
+      } else if (nyckel === 'utlagg') {
+        v = !!v;
+      } else {
+        v = String(v === null || v === undefined ? '' : v).trim();
+      }
+      if (nyckel === 'valuta') v = v.toUpperCase();
+      r[k(GRANSKA_FALT[nyckel])] = v;
+    });
+
+    const tal = n => Number(r[k(n)]) || 0;
+    const moms = Math.round((tal('Moms 25%') + tal('Moms 12%') + tal('Moms 6%')) * 100) / 100;
+    if (r[k('Brutto')] !== '') {
+      r[k('Moms totalt')] = moms;
+      r[k('Netto')] = Math.round((tal('Brutto') - moms) * 100) / 100;
+    }
+    if (String(r[k('Valuta')]).toUpperCase() === 'SEK' && r[k('Brutto')] !== '') r[k('Belopp SEK')] = tal('Brutto');
+
+    if (beslut === 'godkann') {
+      const fel = [];
+      const datum = r[k('Datum')] instanceof Date ? 'ok' : String(r[k('Datum')]);
+      if (datum !== 'ok' && !/^\d{4}-\d{2}-\d{2}$/.test(datum)) fel.push('datum (ÅÅÅÅ-MM-DD)');
+      if (!String(r[k('Säljare')]).trim()) fel.push('säljare');
+      if (r[k('Brutto')] === '') fel.push('brutto');
+      if (!String(r[k('Valuta')]).trim()) fel.push('valuta');
+      if (String(r[k('Valuta')]).toUpperCase() !== 'SEK' && r[k('Belopp SEK')] === '') fel.push('belopp SEK');
+      if (!r[k('Kategori')]) fel.push('kategori');
+      if (!r[k('Momstyp')]) fel.push('momstyp');
+      if (r[k('Kategori')] === 'Representation' && (!String(r[k('Repr. deltagare')]).trim() || !String(r[k('Repr. syfte')]).trim())) {
+        fel.push('deltagare och syfte');
+      }
+      if (fel.length) throw new Error('Fyll i ' + fel.join(', ') + '.');
+      r[k('Status')] = 'Godkänd';
+    } else {
+      const orsak = String(req.orsak || '').trim();
+      if (!orsak) throw new Error('Skriv varför kvittot makuleras.');
+      r[k('Status')] = 'Makulerad';
+      r[k('Kommentar')] = 'Makulerad: ' + orsak + (r[k('Kommentar')] ? ' · ' + r[k('Kommentar')] : '');
+    }
+    r[k('Granskad')] = new Date();
+
+    // Hela raden skrivs om. Länken i kolumnen Fil sparas först och sätts tillbaka efteråt.
+    const filCell = blad.getRange(rad, k('Fil') + 1);
+    const lank = filCell.getRichTextValue();
+    blad.getRange(rad, 1, 1, KOLUMNER.length).setValues([r]);
+    if (lank) filCell.setRichTextValue(lank);
+    const statusCell = blad.getRange(rad, k('Status') + 1);
+    statusCell.setBackground(beslut === 'godkann' ? '#d9ead3' : '#eeeeee');
+    blad.getRange(rad, k('Att kontrollera') + 1).setBackground(null);
+    return { vernr: String(req.vernr), status: r[k('Status')] };
+  } finally {
+    las.releaseLock();
+  }
 }
 
 function hamtaBild(fileId, original) {
