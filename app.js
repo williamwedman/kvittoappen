@@ -1,6 +1,10 @@
 /*
   Kvittoappen – app.js (telefonappen)
-  VERSION 2.007
+  VERSION 2.008
+  2.008 – Svep åt vänster i kameran öppnar Kvittologg, svep åt höger eller bakåt i loggen går
+          tillbaka till kameran. Bakåt stänger bildvisaren. Systemfältens färg följer vyn
+          (svart i kameran, mörkgrå i loggen). Bannern reagerar inte på tryck och visar
+          "Skickar…" även efter val från galleriet; resultatet visas i 6 sekunder.
   2.007 – Ny design: kontoval Privat / – / Företag i kameravyn (Företag förvalt vid kallstart,
           senaste valet behålls medan appen lever). Kvittologg som hämtar de senaste raderna
           från arket (6, pilen visar 10 till), antal att granska, bildvisare vid tryck på ett kvitto.
@@ -10,7 +14,7 @@
   2.004 – Kameran inne i appen.
   2.003 – Första versionen.
 */
-const VERSION = '2.007';
+const VERSION = '2.008';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000;   // längsta sida i pixlar på bilden som skickas
@@ -28,7 +32,34 @@ const lagra = {
 
 function visaVy(id) {
   ['inloggningsvy', 'kameravy', 'listvy'].forEach(v => $(v).classList.toggle('dold', v !== id));
+  $('temafarg').setAttribute('content', id === 'kameravy' ? '#000000' : '#2f2f2f');
 }
+
+function listaSyns() { return !$('listvy').classList.contains('dold'); }
+function visareSyns() { return !$('visare').classList.contains('dold'); }
+
+// Bakåt (knapp eller svep från kanten): bildvisaren stängs, loggen går tillbaka till kameran.
+history.replaceState({ vy: 'kamera' }, '');
+window.addEventListener('popstate', () => {
+  if (visareSyns()) { stangVisare(); return; }
+  if (listaSyns()) visaKamera();
+});
+
+// Svep i sidled mellan kamera och logg (inte från skärmkanten, där Android har sin bakåtgest).
+let svepStart = null;
+document.addEventListener('touchstart', e => {
+  const t = e.touches[0];
+  svepStart = (t.clientX > 30 && t.clientX < window.innerWidth - 30) ? { x: t.clientX, y: t.clientY } : null;
+}, { passive: true });
+document.addEventListener('touchend', e => {
+  if (!svepStart || visareSyns()) return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - svepStart.x, dy = t.clientY - svepStart.y;
+  svepStart = null;
+  if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.6) return;
+  if (dx < 0 && !$('kameravy').classList.contains('dold')) visaLista();
+  else if (dx > 0 && listaSyns()) history.back();
+}, { passive: true });
 
 function visaKamera() {
   visaVy('kameravy');
@@ -38,6 +69,7 @@ function visaKamera() {
 function visaLista() {
   stoppaKamera();
   visaVy('listvy');
+  history.pushState({ vy: 'logg' }, '');
   window.scrollTo(0, 0);
   $('inloggadSom').textContent = 'Inloggad som ' + lagra.get('epost');
   $('giltighet').textContent = 'Giltig till ' + new Date(Number(lagra.get('giltigTill'))).toLocaleDateString('sv-SE') + ' · v' + VERSION;
@@ -45,8 +77,7 @@ function visaLista() {
 }
 
 $('tillLista').onclick = visaLista;
-$('tillbaka').onclick = visaKamera;
-$('status').onclick = visaLista;
+$('tillbaka').onclick = () => history.back();
 
 // ---------- Kontoval ----------
 // Ligger bara i minnet: kallstart ger alltid Företag, medan appen lever behålls senaste valet.
@@ -159,7 +190,7 @@ async function startaKamera() {
     $('lampa').classList.toggle('dold', !kap.torch);
     lampaPa = false;
     $('lampa').classList.remove('pa');
-    if (!$('status').dataset.lasta) visaStatus('Rikta kameran mot kvittot', '');
+    if (!iKo && !statusTimer) visaStatus('Rikta kameran mot kvittot', '');
     kontrolleraBild();
   } catch (e) {
     strom = null;
@@ -278,10 +309,18 @@ function skalaTillJpeg(bild) {
   return c.toDataURL('image/jpeg', 0.85).split(',')[1];
 }
 
+let statusTimer = null;
 function visaStatus(text, klass) {
+  clearTimeout(statusTimer);
+  statusTimer = null;
   $('status').textContent = text;
   $('status').className = 'glas' + (klass ? ' ' + klass : '');
-  if (klass) $('status').dataset.lasta = '1';
+  if (klass) {
+    statusTimer = setTimeout(() => {
+      statusTimer = null;
+      if (!iKo) visaStatus('Rikta kameran mot kvittot', '');
+    }, 6000);
+  }
 }
 
 // ---------- Filer från galleriet eller reservkameran ----------
@@ -459,6 +498,7 @@ function when(ms) {
 
 async function visaBild(fileId, vernr) {
   $('visare').classList.remove('dold');
+  history.pushState({ vy: 'bild' }, '');
   $('visareBild').classList.add('dold');
   $('visareText').textContent = 'Hämtar ' + vernr + '…';
   try {
@@ -472,10 +512,11 @@ async function visaBild(fileId, vernr) {
   }
 }
 
-$('stang').onclick = () => {
+function stangVisare() {
   $('visare').classList.add('dold');
   $('visareBild').src = '';
-};
+}
+$('stang').onclick = () => history.back();
 
 // ---------- Start ----------
 // Ligger sist i filen så att alla variabler hunnit skapas innan appen startar.
