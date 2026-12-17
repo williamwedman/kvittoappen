@@ -1,6 +1,8 @@
 /*
   Kvittoappen – sw.js (service worker)
-  VERSION 5.02
+  VERSION 5.04
+  5.04 – Ny cacheversion.
+  5.03 – Ny cacheversion.
   5.02 – Ny cacheversion.
   5.01 – Ny cacheversion (granskning i telefonen).
   2.02  – Ny cacheversion.
@@ -15,7 +17,7 @@
   2.003 – Första versionen. Hämtar alltid senaste versionen från nätet och
           använder sparad kopia bara när telefonen saknar uppkoppling.
 */
-const CACHE = 'kvittoappen-5.02';
+const CACHE = 'kvittoappen-5.04';
 const FILER = ['./', './index.html', './app.js', './manifest.webmanifest', './ikon-192.png', './ikon-512.png', './ikon-1024.png'];
 
 self.addEventListener('install', e => {

@@ -1,6 +1,14 @@
 /*
   Kvittoappen – dator.js (datorsidan)
-  VERSION 5.06
+  VERSION 5.08
+  5.08 – Varje fil får ett id (filId) som följer med vid Försök igen, så att servern aldrig läser in
+         samma fil två gånger. Kräver Kod.gs 5.07.
+  5.07 – Granskning med Claude: kvitton med anmärkning (inte grönmarkerade), avvisade kvitton och kvitton där
+         datum, säljare, belopp, valuta, moms eller momstyp ändrats kan inte godkännas direkt. Knappen blir
+         "Låt Claude kontrollera"; kvittot läggs sist i högen och kommer tillbaka med Claudes svar.
+         Momsen räknas om direkt när brutto ändras (en momssats). Vad som saknas står i den gråtonade knappen.
+         Ring överst när något sparas eller kontrolleras. Dubblettstatus uppdateras direkt i högen.
+         Fältet "Dragits i SEK".
   5.06 – Dubbletter: NY (orange ram) och TIDIGARE ovanför bilderna.
   5.05 – Granskning: "Kvitto 3 av 10" överst. Inklistrade skärmdumpar sparas bara lokalt om de inte
          kunde sparas i Drive (ingen spara-ruta i onödan).
@@ -25,7 +33,7 @@
          Senaste anpassar antalet rader efter fönstret, bläddras med pilar och uppdateras varje minut.
          Bildvisare för bilder och pdf. Samma inloggning som telefonappen.
 */
-const VERSION = '5.06';
+const VERSION = '5.08';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000;   // längsta sida i pixlar på bilder som skickas
@@ -173,6 +181,10 @@ document.addEventListener('paste', e => {
 });
 
 // Lägger filerna i kön. Inklistrade bilder utan eget namn (skärmdumpar) sparas först lokalt.
+function nyttId() {
+  try { return crypto.randomUUID(); } catch (e) { return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12); }
+}
+
 async function taEmot(filer, inklistrat) {
   if (!filer.length) return;
   if (!ko.length) klara = 0;
@@ -180,7 +192,7 @@ async function taEmot(filer, inklistrat) {
   const poster = filer.map(f => {
     const skarmdump = inklistrat && f.type.indexOf('image/') === 0 && (!f.name || /^image\.\w+$/i.test(f.name));
     const namn = skarmdump ? 'Skärmdump ' + tidsstampel() + '.' + (f.type.split('/')[1] || 'png') : f.name;
-    const post = { id: ++postId, namn: namn, konto: valtKonto, status: 'forbereds', text: '', fil: null,
+    const post = { id: ++postId, filId: nyttId(), namn: namn, konto: valtKonto, status: 'forbereds', text: '', fil: null,
                    kopia: skarmdump ? f : null };   // skärmdumpar sparas lokalt bara om de inte kunde sparas
     ko.push(post);
     return { post: post, f: f };
@@ -265,7 +277,7 @@ async function bearbeta() {
       post.status = 'skickas';
       ritaKo();
       try {
-        const r = await anropa({ action: 'kvitto', nyckel: lagra.get('nyckel'), fil: post.fil,
+        const r = await anropa({ action: 'kvitto', nyckel: lagra.get('nyckel'), fil: post.fil, filId: post.filId,
                                  betalsatt: post.konto, kalla: 'Dator' });
         if (!r.ok) {
           if (String(r.fel).startsWith('INLOGGNING')) { loggaUt(r.fel.replace('INLOGGNING: ', '')); return; }
@@ -627,7 +639,10 @@ function visaPost() {
 
   // Flagga överst
   const fl = $('gFlagga');
-  if (p.fel) { fl.className = 'gflagga rod'; fl.textContent = '✗ Sparades inte: ' + p.fel; }
+  if (p.kontroll) { fl.className = 'gflagga'; fl.innerHTML = '<span class="gring"></span>Claude kontrollerar dina ändringar…'; }
+  else if (p.fel) { fl.className = 'gflagga rod'; fl.textContent = '✗ ' + p.fel; }
+  else if (p.claude && p.claude.ok) { fl.className = 'gflagga gron'; fl.textContent = '✓ Claude har kontrollerat: ser rätt ut'; }
+  else if (p.claude) { fl.className = 'gflagga'; fl.textContent = '! Claude: ' + p.claude.anm; }
   else if (avvisad) { fl.className = 'gflagga rod'; fl.textContent = '✗ Claude kunde inte läsa kvittot. Fyll i fälten eller makulera. ' + (p.kommentar || ''); }
   else if (p.dubblett) { fl.className = 'gflagga'; fl.textContent = '! Möjlig dubblett av ' + p.dubblett.vernr + ' (' + (p.dubblett.saljare || '') + ', ' + p.dubblett.status.toLowerCase() + '). Samma datum, belopp och valuta.'; }
   else if (p.kontrollera) { fl.className = 'gflagga'; fl.textContent = '! Att kontrollera: ' + p.kontrollera; }
@@ -635,7 +650,7 @@ function visaPost() {
 
   // Knappar: vid dubblett är "Makulera den här" förvalt
   $('gBehall').classList.toggle('dold', !p.dubblett);
-  $('gGodkann').innerHTML = (p.dubblett ? 'Makulera den här' : 'Godkänn') + ' <kbd>Enter</kbd>';
+
 
   // Utländsk valuta: brutto och valuta ligger kvar som på kvittot, bara beloppet i SEK fylls i.
   const utlandsk = !!p.valuta && p.valuta.toUpperCase() !== 'SEK' && p.brutto !== null;
@@ -644,6 +659,7 @@ function visaPost() {
   ritaKonto2();
   uppdatera();
   G.orig = JSON.stringify(lasFalt());
+  uppdatera();  // en gång till: knappen jämför med G.orig
   if (utlandsk) setTimeout(() => { if (aktuell() === p) $('gBeloppSek').focus(); }, 250);
   visaBilder(p);
   forladda(G.poster[G.i + 1]);
@@ -695,19 +711,27 @@ function uppdatera() {
   krav('gSaljare', !f.saljare, 'säljare');
   krav('gBrutto', brutto === null || isNaN(brutto), 'brutto');
   krav('gValuta', !f.valuta, 'valuta');
-  krav('gBeloppSek', !sek && (tal(f.beloppSek) === null || isNaN(tal(f.beloppSek))), 'belopp SEK');
+  krav('gBeloppSek', !sek && (tal(f.beloppSek) === null || isNaN(tal(f.beloppSek))), 'dragits i SEK');
   krav('gMomstyp', !f.momstyp, 'momstyp');
   $('gKategori').classList.toggle('mark', !f.kategori); if (!f.kategori) saknas.push('kategori');
   if (f.kategori === 'Representation') { krav('gDeltagare', !f.deltagare, 'deltagare'); krav('gSyfte', !f.syfte, 'syfte'); }
   else { $('gDeltagare').classList.remove('mark'); $('gSyfte').classList.remove('mark'); }
   const p = aktuell();
-  $('gSaknas').textContent = saknas.length && !(p && p.dubblett) ? 'Fyll i ' + saknas.join(', ') : '';
-  $('gGodkann').disabled = !!saknas.length && !(p && p.dubblett);
-  $('gBehall').disabled = !!saknas.length;
+  ritaKnapp(p, f, saknas);
   return saknas;
 }
 ['gDatum', 'gSaljare', 'gBrutto', 'gValuta', 'gBeloppSek', 'gMomstyp', 'gM25', 'gM12', 'gM6', 'gDeltagare', 'gSyfte', 'gBeskrivning', 'gMomsreg', 'gUtlagg']
   .forEach(id => { $(id).addEventListener('input', uppdatera); $(id).addEventListener('change', uppdatera); });
+// Momsen räknas om direkt när brutto ändras på ett kvitto med en enda svensk momssats.
+$('gBrutto').addEventListener('input', () => {
+  const b = tal($('gBrutto').value);
+  if (b === null || isNaN(b) || $('gMomstyp').value !== 'Svensk moms') return;
+  const satser = [['gM25', 0.25], ['gM12', 0.12], ['gM6', 0.06]].filter(([id]) => (tal($(id).value) || 0) !== 0);
+  if (satser.length !== 1) return;
+  const [id, s] = satser[0];
+  $(id).value = fmt(Math.round(b * s / (1 + s) * 100) / 100);
+  uppdatera();
+});
 $('gLasUpp').onclick = () => {
   $('gBrutto').readOnly = false; $('gValuta').readOnly = false;
   $('gLasUpp').classList.add('dold'); uppdatera(); $('gBrutto').focus();
@@ -895,17 +919,99 @@ function zooma(src) {
   document.body.append(z);
 }
 
+// ---------- Granskning med Claude ----------
+// Kvitton med anmärkning, avvisade kvitton och kvitton där viktiga uppgifter ändrats går via Claude.
+
+const VIKTIGA = ['datum', 'saljare', 'brutto', 'valuta', 'moms25', 'moms12', 'moms6', 'momstyp'];
+const BELOPPSFALT = ['brutto', 'moms25', 'moms12', 'moms6'];
+
+function anmarkningar(p) {
+  return String(p.kontrollera || '').split(',').map(x => x.trim()).filter(x => x && x !== 'möjlig dubblett');
+}
+function behoverClaude(p, f) {
+  if (!p) return false;
+  if (p.status === 'Avvisad – fyll i' || anmarkningar(p).length) return true;
+  let o = {};
+  try { o = JSON.parse(G.orig || '{}'); } catch (e) { o = {}; }
+  return VIKTIGA.some(n => BELOPPSFALT.indexOf(n) >= 0
+    ? (tal(o[n]) || 0).toFixed(2) !== (tal(f[n]) || 0).toFixed(2)
+    : String(o[n] || '').trim().toUpperCase() !== String(f[n] || '').trim().toUpperCase());
+}
+
+function ritaKnapp(p, f, saknas) {
+  const k = $('gGodkann');
+  k.classList.remove('saknar', 'claude');
+  if (p && p.kontroll) { k.disabled = true; k.textContent = 'Claude kontrollerar…'; $('gBehall').disabled = true; return; }
+  if (p && p.dubblett) {
+    k.disabled = false; k.innerHTML = 'Makulera den här <kbd>Enter</kbd>';
+    $('gBehall').disabled = !!saknas.length;
+    $('gBehall').textContent = behoverClaude(p, f) ? 'Behåll – låt Claude kontrollera' : 'Behåll båda';
+    return;
+  }
+  if (saknas.length) { k.disabled = true; k.classList.add('saknar'); k.textContent = 'Fyll i ' + saknas.join(', '); return; }
+  k.disabled = false;
+  if (behoverClaude(p, f)) { k.classList.add('claude'); k.innerHTML = 'Låt Claude kontrollera <kbd>Enter</kbd>'; }
+  else k.innerHTML = 'Godkänn <kbd>Enter</kbd>';
+}
+
+function arbetar(d) {
+  G.vantar = Math.max(0, (G.vantar || 0) + d);
+  $('gArbetar').classList.toggle('dold', !G.vantar);
+}
+
+// Skickar kvittot till Claude, lägger det sist i högen och visar nästa.
+function skickaTillClaude() {
+  const p = aktuell();
+  if (!p) return;
+  const falt = lasFalt();
+  p.kontroll = true;
+  delete p.claude; delete p.fel;
+  arbetar(1);
+  anropa({ action: 'granska_claude', nyckel: lagra.get('nyckel'), vernr: p.vernr, falt: falt })
+    .then(r => {
+      if (!r.ok) {
+        if (String(r.fel).startsWith('INLOGGNING')) { stangGranskning(); loggaUt(r.fel.replace('INLOGGNING: ', '')); return; }
+        throw new Error(r.fel);
+      }
+      const dubb = p.dubblett;
+      Object.assign(p, r.post);
+      if (dubb) p.dubblett = dubb;
+      p.claude = { ok: r.claudeOk, anm: r.anmarkning };
+    })
+    .catch(e => { Object.assign(p, falt); p.fel = 'Kontrollen misslyckades: ' + e.message; })
+    .finally(() => {
+      p.kontroll = false; arbetar(-1);
+      if (!granskaSyns()) return;
+      if (aktuell() === p) visaPost();
+      else if (!$('gKlar').classList.contains('dold') && G.poster.indexOf(p) >= G.i) { G.i = G.poster.indexOf(p); visaPost(); }
+    });
+  const yta = $('gYta');
+  yta.classList.add('ut');
+  setTimeout(() => {
+    yta.classList.remove('ut');
+    G.poster.splice(G.i, 1);
+    G.poster.push(p);
+    visaPost();
+  }, 200);
+}
+
 // ---------- Beslut ----------
 
 function godkann() {
   const p = aktuell();
   if (!p) return;
+  if (p.kontroll) return;
   if (p.dubblett) { beslut('makulera', 'Dubblett av ' + p.dubblett.vernr); return; }
   if (uppdatera().length) return;
+  if (behoverClaude(p, lasFalt())) { skickaTillClaude(); return; }
   beslut('godkann');
 }
 $('gGodkann').onclick = godkann;
-$('gBehall').onclick = () => { if (!uppdatera().length) beslut('godkann'); };
+$('gBehall').onclick = () => {
+  const p = aktuell();
+  if (!p || p.kontroll || uppdatera().length) return;
+  if (behoverClaude(p, lasFalt())) skickaTillClaude(); else beslut('godkann');
+};
 $('gHoppa').onclick = hoppa;
 $('gMakulera').onclick = () => {
   $('gKnappar').classList.add('dold'); $('gMakRad').classList.remove('dold');
@@ -925,7 +1031,12 @@ function beslut(typ, orsak) {
   const p = aktuell();
   const falt = lasFalt();
   // Ett makulerat kvitto kan inte längre vara originalet till en dubblett längre fram i högen.
-  if (typ === 'makulera') G.poster.forEach(q => { if (q.dubblett && q.dubblett.vernr === p.vernr) delete q.dubblett; });
+  // Dubbletter längre fram i högen som pekar på det här kvittot uppdateras direkt.
+  G.poster.forEach(q => {
+    if (!q.dubblett || q.dubblett.vernr !== p.vernr) return;
+    if (typ === 'makulera') delete q.dubblett; else q.dubblett.status = 'Godkänd';
+  });
+  arbetar(1);
   const andrad = JSON.stringify(falt) !== G.orig;
   if (typ === 'godkann') { G.sess.godk++; if (andrad) G.sess.andr++; } else G.sess.mak++;
   if (falt.projekt && G.projekt.indexOf(falt.projekt) < 0) { G.projekt.push(falt.projekt); G.projekt.sort(); }
@@ -937,10 +1048,11 @@ function beslut(typ, orsak) {
         throw new Error(r.fel);
       }
     })
+    .finally(() => arbetar(-1))
     .catch(e => {
       // Sparningen misslyckades: kvittot läggs tillbaka sist i högen med felet överst.
       if (typ === 'godkann') { G.sess.godk--; if (andrad) G.sess.andr--; } else G.sess.mak--;
-      Object.assign(p, falt, { fel: e.message });
+      Object.assign(p, falt, { fel: 'Sparades inte: ' + e.message });
       G.poster.push(p);
       visaFel(p.vernr + ' sparades inte: ' + e.message + ' Det ligger kvar i högen.');
       if (!$('gKlar').classList.contains('dold') && granskaSyns()) { G.i = G.poster.length - 1; visaPost(); }

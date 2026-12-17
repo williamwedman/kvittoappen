@@ -1,6 +1,15 @@
 /*
   Kvittoappen – app.js (telefonappen)
-  VERSION 5.02
+  VERSION 5.04
+  5.04 – Varje fil får ett id (filId), så att servern aldrig läser in samma fil två gånger. Kräver Kod.gs 5.07.
+  5.03 – Granskning med Claude: kvitton med anmärkning, avvisade kvitton och kvitton där datum, säljare,
+         belopp, valuta, moms eller momstyp ändrats godkänns inte direkt. Knappen blir "Låt Claude kontrollera";
+         kvittot läggs sist i högen och kommer tillbaka med Claudes svar. Momsen räknas om när brutto ändras
+         (en momssats). Vad som saknas står i den gråtonade knappen. Ring överst när något sparas/kontrolleras.
+         Dubblettstatus uppdateras direkt i högen. "Dragits i SEK".
+       – "Tryck för helskärm" går att trycka på. Dubbletter i helskärm: NY/TIDIGARE överst, svep i sidled.
+       – Webbläsarens dra-för-att-ladda-om är avstängd; i loggen laddar man om genom att dra nedåt.
+       – Svepet mellan kamera och logg följer fingret.
   5.02 – Granskning: ny bild kan också väljas från galleriet i kameran (ersätter det avvisade kvittot i
          stället för att bli ett nytt). Dubbletter: NY (orange) och TIDIGARE ovanför bilderna.
          "Ta ny bild" som glasknapp. Kommentar och beskrivning radbryts och växer.
@@ -32,7 +41,7 @@
   2.004 – Kameran inne i appen.
   2.003 – Första versionen.
 */
-const VERSION = '5.02';
+const VERSION = '5.04';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000;   // längsta sida i pixlar på bilden som skickas
@@ -66,20 +75,106 @@ window.addEventListener('popstate', () => {
 });
 
 // Svep i sidled mellan kamera och logg (inte från skärmkanten, där Android har sin bakåtgest).
-let svepStart = null;
+// Vyerna följer fingret. I loggen: dra nedåt längst upp för att ladda om.
+let svep = null;
+function loggSparad() { try { return JSON.parse(lagra.get('logg') || 'null'); } catch (e) { return null; } }
+// Loggens delar flyttas var för sig: listan ligger i sidflödet och knapparna längst ner är fasta.
+function svepDelar(vy) { return vy === 'kameravy' ? [$('kameravy')] : Array.from($('listvy').children); }
+function flytta(vy, x) { svepDelar(vy).forEach(el => { el.style.transform = x === null ? '' : 'translateX(' + x + 'px)'; }); }
+
 document.addEventListener('touchstart', e => {
+  svep = null;
+  if (e.touches.length > 1 || visareSyns() || granskaSyns() || ersattPost) return;
   const t = e.touches[0];
-  svepStart = (t.clientX > 30 && t.clientX < window.innerWidth - 30) ? { x: t.clientX, y: t.clientY } : null;
+  const fran = !$('kameravy').classList.contains('dold') ? 'kameravy' : (listaSyns() ? 'listvy' : null);
+  if (!fran) return;
+  const kant = t.clientX <= 30 || t.clientX >= window.innerWidth - 30;
+  svep = { x: t.clientX, y: t.clientY, t: Date.now(), fran: fran, axel: null, kant: kant, dx: 0, dy: 0,
+           drag: fran === 'listvy' && window.scrollY <= 0 && !loggLaddar };
 }, { passive: true });
-document.addEventListener('touchend', e => {
-  if (!svepStart || visareSyns() || granskaSyns() || ersattPost) return;
-  const t = e.changedTouches[0];
-  const dx = t.clientX - svepStart.x, dy = t.clientY - svepStart.y;
-  svepStart = null;
-  if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.6) return;
-  if (dx < 0 && !$('kameravy').classList.contains('dold')) visaLista();
-  else if (dx > 0 && listaSyns()) history.back();
+
+document.addEventListener('touchmove', e => {
+  if (!svep) return;
+  const t = e.touches[0];
+  svep.dx = t.clientX - svep.x; svep.dy = t.clientY - svep.y;
+  if (!svep.axel) {
+    if (Math.abs(svep.dx) < 10 && Math.abs(svep.dy) < 10) return;
+    svep.axel = Math.abs(svep.dx) > Math.abs(svep.dy) ? 'x' : 'y';
+    if (svep.axel === 'x' && !svep.kant) borjaSvep();
+  }
+  if (svep.axel === 'x' && svep.till) {
+    e.preventDefault();
+    const W = window.innerWidth;
+    const dx = svep.fran === 'kameravy' ? Math.min(0, svep.dx) : Math.max(0, svep.dx);
+    flytta(svep.fran, dx);
+    flytta(svep.till, svep.fran === 'kameravy' ? W + dx : -W + dx);
+  } else if (svep.axel === 'y' && svep.drag && svep.dy > 0) {
+    ritaDragRing(svep.dy);
+  }
+}, { passive: false });
+
+document.addEventListener('touchend', () => {
+  if (!svep) return;
+  const s = svep; svep = null;
+  if (s.axel === 'x' && s.till) avslutaSvep(s);
+  else if (s.axel === 'y' && s.drag) slappDragRing(s.dy);
 }, { passive: true });
+
+function borjaSvep() {
+  svep.till = svep.fran === 'kameravy' ? 'listvy' : 'kameravy';
+  if (svep.till === 'listvy') {
+    if (!$('lista').children.length) { const d = loggSparad(); if (d) ritaLogg(d, false, false); }
+    flytta('listvy', window.innerWidth);
+  } else {
+    flytta('kameravy', -window.innerWidth);
+  }
+  $(svep.till).classList.remove('dold');
+}
+
+function avslutaSvep(s) {
+  const W = window.innerWidth;
+  const fart = Math.abs(s.dx) / Math.max(1, Date.now() - s.t);
+  const rattHall = s.fran === 'kameravy' ? s.dx < 0 : s.dx > 0;
+  const klart = rattHall && (Math.abs(s.dx) > W * 0.3 || fart > 0.5);
+  const vyer = [s.fran, s.till];
+  vyer.forEach(v => (v === 'kameravy' ? $(v) : $(v)).classList.add('svepmjuk'));
+  if (klart) {
+    flytta(s.fran, s.fran === 'kameravy' ? -W : W);
+    flytta(s.till, 0);
+  } else {
+    flytta(s.fran, 0);
+    flytta(s.till, s.fran === 'kameravy' ? W : -W);
+  }
+  setTimeout(() => {
+    vyer.forEach(v => { $(v).classList.remove('svepmjuk'); flytta(v, null); });
+    if (!klart) { $(s.till).classList.add('dold'); return; }
+    if (s.till === 'listvy') visaLista(); else history.back();
+  }, 270);
+}
+
+// Dra nedåt längst upp i loggen för att ladda om.
+const DRAG_GRANS = 110;
+let loggLaddar = false;
+function ritaDragRing(dy) {
+  const r = $('dragRing');
+  const d = Math.min(dy * 0.55, 90);
+  r.classList.remove('mjuk', 'laddar');
+  r.style.transform = 'translateY(' + (d - 60) + 'px) rotate(' + (dy * 0.8) + 'deg)';
+  r.style.opacity = Math.min(1, dy / 60);
+  r.querySelector('.framsteg2').style.strokeDashoffset = 1156.1 * (1 - Math.min(1, dy / DRAG_GRANS));
+}
+function slappDragRing(dy) {
+  if (dy >= DRAG_GRANS) laddaLogg(visarLang);
+  else visaLaddRing(false);
+}
+function visaLaddRing(pa) {
+  const r = $('dragRing');
+  r.classList.add('mjuk');
+  r.querySelector('.framsteg2').style.strokeDashoffset = '';
+  r.classList.toggle('laddar', pa);
+  r.style.transform = pa ? 'translateY(16px)' : 'translateY(-80px)';
+  r.style.opacity = pa ? 1 : 0;
+}
 
 function visaKamera() {
   visaVy('kameravy');
@@ -443,6 +538,7 @@ let iKo = 0;
 const pagaende = [];   // kvitton som skickas just nu, visas överst i loggen
 
 function koa(fil) {
+  fil.filId = fil.filId || nyttId();
   const valtKonto = konto;
   const post = { namn: fil.namn, text: 'Skickas…', konto: valtKonto };
   pagaende.push(post);
@@ -451,9 +547,13 @@ function koa(fil) {
   ko = ko.then(() => skicka(fil, valtKonto, post));
 }
 
+function nyttId() {
+  try { return crypto.randomUUID(); } catch (e) { return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12); }
+}
+
 async function skicka(fil, valtKonto, post) {
   try {
-    const r = await anropa({ action: 'kvitto', nyckel: lagra.get('nyckel'), fil: fil, betalsatt: valtKonto, kalla: fil.kalla });
+    const r = await anropa({ action: 'kvitto', nyckel: lagra.get('nyckel'), fil: fil, filId: fil.filId, betalsatt: valtKonto, kalla: fil.kalla });
     if (!r.ok) {
       if (String(r.fel).startsWith('INLOGGNING')) loggaUt(r.fel.replace('INLOGGNING: ', ''));
       throw new Error(r.fel);
@@ -488,6 +588,12 @@ let visarLang = false;
 
 async function laddaLogg(lang) {
   visarLang = lang;
+  loggLaddar = true;
+  visaLaddRing(true);
+  try { await hamtaLogg(lang); } finally { loggLaddar = false; visaLaddRing(false); }
+}
+
+async function hamtaLogg(lang) {
   const sparad = (() => { try { return JSON.parse(lagra.get('logg') || 'null'); } catch (e) { return null; } })();
   if (sparad) ritaLogg(sparad, lang, false);
   else $('lista').innerHTML = '<div class="tom">Hämtar…</div>';
@@ -588,10 +694,40 @@ setTimeout(doljLaddare, 6000);   // reserv om kameran inte kommer igång
 
 // ---------- Bildvisare ----------
 
+// Galleri: flera bilder i helskärm (dubbletter), svep i sidled mellan dem.
+let galleri = null;   // { lista: [{ fileId, vernr, etikett, ny }], i }
+
+function ritaVisareRubrik(rubrik) {
+  const el = $('visareRubrik');
+  el.textContent = '';
+  if (!galleri) { el.textContent = rubrik; return; }
+  const b = galleri.lista[galleri.i];
+  const chip = document.createElement('span');
+  chip.className = 'vetikett' + (b.ny ? ' ny' : '');
+  chip.textContent = b.etikett;
+  const pr = document.createElement('span');
+  pr.className = 'vprickar';
+  galleri.lista.forEach((x, n) => { const i = document.createElement('i'); if (n === galleri.i) i.className = 'v'; pr.append(i); });
+  el.append(chip, document.createTextNode(b.vernr), pr);
+}
+
+function visaGalleri(lista, i) {
+  galleri = { lista: lista, i: i };
+  const b = lista[i];
+  oppnaBild(b.fileId, b.vernr, '', hamtaBildData(b.fileId));
+}
+
 async function visaBild(fileId, vernr, rubrik, hamtad) {
-  $('visare').classList.remove('dold');
-  history.pushState({ vy: 'bild' }, '');
-  $('visareRubrik').textContent = rubrik || vernr;
+  galleri = null;
+  oppnaBild(fileId, vernr, rubrik, hamtad);
+}
+
+async function oppnaBild(fileId, vernr, rubrik, hamtad, riktning) {
+  if (!riktning) {
+    $('visare').classList.remove('dold');
+    history.pushState({ vy: 'bild' }, '');
+  }
+  ritaVisareRubrik(rubrik || vernr);
   nollstallZoom();
   $('visareBild').classList.add('dold');
   $('visareLaddar').classList.remove('dold');
@@ -603,6 +739,7 @@ async function visaBild(fileId, vernr, rubrik, hamtad) {
     $('visareBild').onload = () => {
       $('visareLaddar').classList.add('dold');
       $('visareBild').classList.remove('dold');
+      if (riktning) glidIn(riktning);
     };
     $('visareBild').src = 'data:' + r.mimeType + ';base64,' + r.data;
   } catch (e) {
@@ -610,7 +747,30 @@ async function visaBild(fileId, vernr, rubrik, hamtad) {
   }
 }
 
+// Byt bild i galleriet: den gamla glider ut, den nya glider in från andra sidan.
+function bytGalleri(steg) {
+  const img = $('visareBild');
+  const W = window.innerWidth;
+  img.style.transition = 'transform .18s ease-in, opacity .18s';
+  img.style.transform = 'translateX(' + (-steg * W) + 'px)';
+  setTimeout(() => {
+    galleri.i += steg;
+    const b = galleri.lista[galleri.i];
+    oppnaBild(b.fileId, b.vernr, '', hamtaBildData(b.fileId), steg);
+  }, 180);
+}
+function glidIn(steg) {
+  const img = $('visareBild');
+  img.style.transition = 'none';
+  img.style.transform = 'translateX(' + (steg * window.innerWidth) + 'px)';
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    img.style.transition = 'transform .24s cubic-bezier(.2,.7,.3,1)';
+    img.style.transform = 'translateX(0px)';
+  }));
+}
+
 function stangVisare() {
+  galleri = null;
   $('visare').classList.add('dold');
   $('visareBild').src = '';
   nollstallZoom();
@@ -671,6 +831,14 @@ yta.addEventListener('pointermove', e => {
   } else if (gest.typ === 'drag') {
     const dx = e.clientX - gest.sx, dy = e.clientY - gest.sy;
     if (Math.abs(dx) + Math.abs(dy) > 8) gest.flyttat = true;
+    if (zoom.s === 1 && !gest.axel && Math.abs(dx) + Math.abs(dy) > 10) gest.axel = galleri && Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    if (gest.axel === 'x') {
+      // Svep i sidled i galleriet; trögt i ändarna.
+      const finns = dx < 0 ? galleri.i < galleri.lista.length - 1 : galleri.i > 0;
+      zoom.x = finns ? dx : dx * 0.3;
+      ritaZoom(false);
+      return;
+    }
     if (zoom.s > 1) {
       zoom.x = gest.x + dx; zoom.y = gest.y + dy;
       begransa();
@@ -686,6 +854,15 @@ function slappPekare(e) {
   if (!pekare.has(e.pointerId)) return;
   pekare.delete(e.pointerId);
   if (!gest) return;
+  if (gest.typ === 'drag' && pekare.size === 0 && gest.axel === 'x') {
+    const dx = e.clientX - gest.sx;
+    const steg = dx < 0 ? 1 : -1;
+    const ny = galleri.i + steg;
+    gest = null;
+    if (Math.abs(dx) > 70 && ny >= 0 && ny < galleri.lista.length) bytGalleri(steg);
+    else { zoom.x = 0; ritaZoom(true); }
+    return;
+  }
   if (gest.typ === 'drag' && pekare.size === 0) {
     const dy = e.clientY - gest.sy;
     if (zoom.s === 1 && dy > 120) { history.back(); gest = null; return; }
@@ -820,7 +997,10 @@ function visaPost() {
   $('gBeskrivning').value = p.beskrivning; $('gMomsreg').value = p.momsregnr;
 
   const fl = $('gFlagga');
-  if (p.fel) { fl.className = 'gflagga rod'; fl.textContent = '✗ Sparades inte: ' + p.fel; }
+  if (p.kontroll) { fl.className = 'gflagga'; fl.innerHTML = '<span class="gring"></span>Claude kontrollerar dina ändringar…'; }
+  else if (p.fel) { fl.className = 'gflagga rod'; fl.textContent = '✗ ' + p.fel; }
+  else if (p.claude && p.claude.ok) { fl.className = 'gflagga gron'; fl.textContent = '✓ Claude har kontrollerat: ser rätt ut'; }
+  else if (p.claude) { fl.className = 'gflagga'; fl.textContent = '! Claude: ' + p.claude.anm; }
   else if (avvisad) { fl.className = 'gflagga rod'; fl.textContent = '✗ Claude kunde inte läsa kvittot. Ta en ny bild, fyll i fälten eller makulera.'; }
   else if (p.dubblett) { fl.className = 'gflagga'; fl.textContent = '! Möjlig dubblett av ' + p.dubblett.vernr + ' (' + (p.dubblett.saljare || '') + ', ' + p.dubblett.status.toLowerCase() + ').'; }
   else if (p.kontrollera) { fl.className = 'gflagga'; fl.textContent = '! Att kontrollera: ' + p.kontrollera; }
@@ -833,7 +1013,6 @@ function visaPost() {
 
   $('gBehall').classList.toggle('dold', !p.dubblett);
   $('gMakulera').classList.toggle('dold', !!p.dubblett);
-  $('gGodkann').textContent = p.dubblett ? 'Makulera ny' : 'Godkänn';
 
   const utlandsk = !!p.valuta && p.valuta.toUpperCase() !== 'SEK' && p.brutto !== null;
   $('gBrutto').readOnly = utlandsk; $('gValuta').readOnly = utlandsk;
@@ -841,6 +1020,7 @@ function visaPost() {
   ritaKonto2();
   uppdatera();
   G.orig = JSON.stringify(lasFalt());
+  uppdatera();  // en gång till: knappen jämför med G.orig
   $('gPanel').scrollTop = 0;
   requestAnimationFrame(() => ['gKommentar', 'gBeskrivning'].forEach(vaxa));
   visaBilder(p);
@@ -890,16 +1070,14 @@ function uppdatera() {
   krav('gSaljare', !f.saljare, 'säljare');
   krav('gBrutto', brutto === null || isNaN(brutto), 'brutto');
   krav('gValuta', !f.valuta, 'valuta');
-  krav('gBeloppSek', !sek && (tal(f.beloppSek) === null || isNaN(tal(f.beloppSek))), 'belopp SEK');
+  krav('gBeloppSek', !sek && (tal(f.beloppSek) === null || isNaN(tal(f.beloppSek))), 'dragits i SEK');
   krav('gMomstyp', !f.momstyp, 'momstyp');
   $('gKategori').classList.toggle('mark', !f.kategori); if (!f.kategori) saknas.push('kategori');
   if (f.kategori === 'Representation') { krav('gDeltagare', !f.deltagare, 'deltagare'); krav('gSyfte', !f.syfte, 'syfte'); }
   else { $('gDeltagare').classList.remove('mark'); $('gSyfte').classList.remove('mark'); }
   if (!f.momstyp && $('gFlerRad').classList.contains('dold')) { $('gFlerRad').classList.remove('dold'); $('gFler').classList.add('oppen'); }
   const p = aktuell();
-  $('gSaknas').textContent = saknas.length && !(p && p.dubblett) ? 'Fyll i ' + saknas.join(', ') : '';
-  $('gGodkann').disabled = !!saknas.length && !(p && p.dubblett);
-  $('gBehall').disabled = !!saknas.length;
+  ritaKnapp(p, f, saknas);
   return saknas;
 }
 ['gDatum', 'gSaljare', 'gBrutto', 'gValuta', 'gBeloppSek', 'gMomstyp', 'gM25', 'gM12', 'gM6', 'gDeltagare', 'gSyfte', 'gBeskrivning', 'gMomsreg', 'gUtlagg']
@@ -961,6 +1139,12 @@ function forladda(p) {
   hamtaBildData(p.fileId).catch(() => {});
   if (p.dubblett) hamtaBildData(p.dubblett.fileId).catch(() => {});
 }
+function oppnaHelskarm(p, i) {
+  if (!p.dubblett) { visaBild(p.fileId, p.vernr, p.vernr, hamtaBildData(p.fileId)); return; }
+  visaGalleri([{ fileId: p.fileId, vernr: p.vernr, etikett: 'NY', ny: true },
+               { fileId: p.dubblett.fileId, vernr: p.dubblett.vernr, etikett: 'TIDIGARE' }], i);
+}
+
 function visaBilder(p) {
   const yta = $('gBild');
   yta.innerHTML = '';
@@ -979,12 +1163,14 @@ function visaBilder(p) {
       const img = document.createElement('img');
       if (p.dubblett && rr.ny) img.className = 'ny';
       img.src = 'data:' + r.mimeType + ';base64,' + r.data;
-      img.onclick = () => visaBild(rr.fileId, rr.vernr, rr.vernr, hamtaBildData(rr.fileId));
+      img.onclick = () => oppnaHelskarm(p, rr.ny ? 0 : 1);
       ruta.append(img);
     }).catch(e => { laddar.className = 'gliten'; laddar.textContent = rr.fileId ? 'Bilden kunde inte hämtas.' : 'Ingen fil kopplad.'; });
   });
   if (!p.dubblett && p.status !== 'Avvisad – fyll i') {
-    const t = document.createElement('span'); t.className = 'gtryck'; t.textContent = 'Tryck för helskärm'; yta.append(t);
+    const t = document.createElement('button'); t.className = 'gtryck'; t.textContent = 'Tryck för helskärm';
+    t.onclick = () => oppnaHelskarm(p, 0);
+    yta.append(t);
   }
   if (p.status === 'Avvisad – fyll i') {
     const b = document.createElement('button');
@@ -1032,16 +1218,111 @@ async function avslutaErsatt() {
   }
 }
 
+// ---------- Granskning med Claude ----------
+// Kvitton med anmärkning, avvisade kvitton och kvitton där viktiga uppgifter ändrats går via Claude.
+
+const VIKTIGA = ['datum', 'saljare', 'brutto', 'valuta', 'moms25', 'moms12', 'moms6', 'momstyp'];
+const BELOPPSFALT = ['brutto', 'moms25', 'moms12', 'moms6'];
+
+function anmarkningar(p) {
+  return String(p.kontrollera || '').split(',').map(x => x.trim()).filter(x => x && x !== 'möjlig dubblett');
+}
+function behoverClaude(p, f) {
+  if (!p) return false;
+  if (p.status === 'Avvisad – fyll i' || anmarkningar(p).length) return true;
+  let o = {};
+  try { o = JSON.parse(G.orig || '{}'); } catch (e) { o = {}; }
+  return VIKTIGA.some(n => BELOPPSFALT.indexOf(n) >= 0
+    ? (tal(o[n]) || 0).toFixed(2) !== (tal(f[n]) || 0).toFixed(2)
+    : String(o[n] || '').trim().toUpperCase() !== String(f[n] || '').trim().toUpperCase());
+}
+
+function ritaKnapp(p, f, saknas) {
+  const k = $('gGodkann');
+  k.classList.remove('saknar', 'claude');
+  if (p && p.kontroll) { k.disabled = true; k.textContent = 'Claude kontrollerar…'; $('gBehall').disabled = true; return; }
+  if (p && p.dubblett) {
+    k.disabled = false; k.textContent = 'Makulera ny';
+    $('gBehall').disabled = !!saknas.length;
+    $('gBehall').textContent = behoverClaude(p, f) ? 'Behåll – Claude kollar' : 'Behåll båda';
+    return;
+  }
+  if (saknas.length) { k.disabled = true; k.classList.add('saknar'); k.textContent = 'Fyll i ' + saknas.join(', '); return; }
+  k.disabled = false;
+  if (behoverClaude(p, f)) { k.classList.add('claude'); k.textContent = 'Låt Claude kontrollera'; }
+  else k.textContent = 'Godkänn';
+}
+
+function arbetar(d) {
+  G.vantar = Math.max(0, (G.vantar || 0) + d);
+  $('gArbetar').classList.toggle('dold', !G.vantar);
+}
+
+// Skickar kvittot till Claude, lägger det sist i högen och visar nästa.
+function skickaTillClaude() {
+  const p = aktuell();
+  if (!p) return;
+  const falt = lasFalt();
+  if (document.activeElement) document.activeElement.blur();
+  p.kontroll = true;
+  delete p.claude; delete p.fel;
+  arbetar(1);
+  anropa({ action: 'granska_claude', nyckel: lagra.get('nyckel'), vernr: p.vernr, falt: falt })
+    .then(r => {
+      if (!r.ok) {
+        if (String(r.fel).startsWith('INLOGGNING')) { loggaUt(r.fel.replace('INLOGGNING: ', '')); return; }
+        throw new Error(r.fel);
+      }
+      const dubb = p.dubblett;
+      Object.assign(p, r.post);
+      if (dubb) p.dubblett = dubb;
+      p.claude = { ok: r.claudeOk, anm: r.anmarkning };
+    })
+    .catch(e => { Object.assign(p, falt); p.fel = 'Kontrollen misslyckades: ' + e.message; })
+    .finally(() => {
+      p.kontroll = false; arbetar(-1);
+      if (!granskaSyns()) return;
+      if (aktuell() === p) visaPost();
+      else if (!$('gKlar').classList.contains('dold') && G.poster.indexOf(p) >= G.i) { G.i = G.poster.indexOf(p); visaPost(); }
+    });
+  if (navigator.vibrate) navigator.vibrate(15);
+  const yta = $('gYta');
+  yta.classList.add('ut');
+  setTimeout(() => {
+    yta.classList.remove('ut');
+    G.poster.splice(G.i, 1);
+    G.poster.push(p);
+    visaPost();
+  }, 200);
+}
+
+// Momsen räknas om direkt när brutto ändras på ett kvitto med en enda svensk momssats.
+$('gBrutto').addEventListener('input', () => {
+  const b = tal($('gBrutto').value);
+  if (b === null || isNaN(b) || $('gMomstyp').value !== 'Svensk moms') return;
+  const satser = [['gM25', 0.25], ['gM12', 0.12], ['gM6', 0.06]].filter(([id]) => (tal($(id).value) || 0) !== 0);
+  if (satser.length !== 1) return;
+  const [id, s] = satser[0];
+  $(id).value = fmt(Math.round(b * s / (1 + s) * 100) / 100);
+  uppdatera();
+});
+
 // ---------- Beslut ----------
 function godkann() {
   const p = aktuell();
   if (!p) return;
+  if (p.kontroll) return;
   if (p.dubblett) { beslut('makulera', 'Dubblett av ' + p.dubblett.vernr); return; }
   if (uppdatera().length) return;
+  if (behoverClaude(p, lasFalt())) { skickaTillClaude(); return; }
   beslut('godkann');
 }
 $('gGodkann').onclick = godkann;
-$('gBehall').onclick = () => { if (!uppdatera().length) beslut('godkann'); };
+$('gBehall').onclick = () => {
+  const p = aktuell();
+  if (!p || p.kontroll || uppdatera().length) return;
+  if (behoverClaude(p, lasFalt())) skickaTillClaude(); else beslut('godkann');
+};
 $('gHoppa').onclick = () => { if (aktuell()) { G.sess.hopp++; nasta(); } };
 $('gMakulera').onclick = () => { $('gKnappar').classList.add('dold'); $('gMakRad').classList.remove('dold'); $('gOrsak').value = ''; $('gOrsak').focus(); };
 $('gMakAvbryt').onclick = avbrytMakulera;
@@ -1055,7 +1336,12 @@ function beslut(typ, orsak) {
   if (document.activeElement) document.activeElement.blur();
   const andrad = JSON.stringify(falt) !== G.orig;
   if (typ === 'godkann') { G.sess.godk++; if (andrad) G.sess.andr++; } else G.sess.mak++;
-  if (typ === 'makulera') G.poster.forEach(q => { if (q.dubblett && q.dubblett.vernr === p.vernr) delete q.dubblett; });
+  // Dubbletter längre fram i högen som pekar på det här kvittot uppdateras direkt.
+  G.poster.forEach(q => {
+    if (!q.dubblett || q.dubblett.vernr !== p.vernr) return;
+    if (typ === 'makulera') delete q.dubblett; else q.dubblett.status = 'Godkänd';
+  });
+  arbetar(1);
   G.beslut = G.beslut || {};
   G.beslut[p.vernr] = typ === 'godkann' ? 'Godkänd' : 'Makulerad';
   if (falt.projekt && G.projekt.indexOf(falt.projekt) < 0) { G.projekt.push(falt.projekt); G.projekt.sort(); }
@@ -1068,10 +1354,11 @@ function beslut(typ, orsak) {
         throw new Error(r.fel);
       }
     })
+    .finally(() => arbetar(-1))
     .catch(e => {
       if (typ === 'godkann') { sess.godk--; if (andrad) sess.andr--; } else sess.mak--;
       if (G.beslut) delete G.beslut[p.vernr];
-      Object.assign(p, falt, { fel: e.message });
+      Object.assign(p, falt, { fel: 'Sparades inte: ' + e.message });
       G.poster.push(p);
       visaFel(p.vernr + ' sparades inte: ' + e.message + ' Det ligger kvar i högen.');
       if (granskaSyns() && !$('gKlar').classList.contains('dold')) { G.i = G.poster.length - 1; visaPost(); }
