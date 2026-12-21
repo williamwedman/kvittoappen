@@ -1,6 +1,7 @@
 /*
   Kvittoappen – dator.js (datorsidan)
-  VERSION 5.09
+  VERSION 5.10
+  5.10 – Rutan överst visar dina ändringar ("Dina ändringar: brutto: 197,70 → 157,70"), även efter omladdning. Kräver Kod.gs 5.09.
   5.09 – Kvitton som läses in medan granskningen pågår läggs sist i högen (varje minut och när högen
          tar slut), och "Kvitto X av Y" räknas upp.
   5.08 – Varje fil får ett id (filId) som följer med vid Försök igen, så att servern aldrig läser in
@@ -35,7 +36,7 @@
          Senaste anpassar antalet rader efter fönstret, bläddras med pilar och uppdateras varje minut.
          Bildvisare för bilder och pdf. Samma inloggning som telefonappen.
 */
-const VERSION = '5.09';
+const VERSION = '5.10';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000;   // längsta sida i pixlar på bilder som skickas
@@ -611,6 +612,13 @@ function stangGranskning() {
 }
 
 function aktuell() { return G.poster[G.i]; }
+
+// Användarens ändringar enligt kommentaren ("Ändrat vid granskning: …"), visas i rutan överst.
+function dinaAndringar(p) {
+  const d = String(p.kommentar || '').split(' · ').find(x => x.indexOf('Ändrat vid granskning: ') === 0);
+  return d ? ' · Dina ändringar: ' + d.slice('Ändrat vid granskning: '.length) : '';
+}
+
 const RAKNING = () => 'Kvitto ' + Math.min(G.i + 1, G.totalt) + ' av ' + G.totalt;
 
 // ---------- Nya kvitton under granskningen ----------
@@ -669,11 +677,12 @@ function visaPost() {
   const fl = $('gFlagga');
   if (p.kontroll) { fl.className = 'gflagga'; fl.innerHTML = '<span class="gring"></span>Claude kontrollerar dina ändringar…'; }
   else if (p.fel) { fl.className = 'gflagga rod'; fl.textContent = '✗ ' + p.fel; }
-  else if (p.claude && p.claude.ok) { fl.className = 'gflagga gron'; fl.textContent = '✓ Claude har kontrollerat: ser rätt ut'; }
-  else if (p.claude) { fl.className = 'gflagga'; fl.textContent = '! Claude: ' + p.claude.anm; }
+  else if (p.claude && p.claude.ok) { fl.className = 'gflagga gron'; fl.textContent = '✓ Claude har kontrollerat: ser rätt ut' + dinaAndringar(p); }
+  else if (p.claude) { fl.className = 'gflagga'; fl.textContent = '! Claude: ' + p.claude.anm + dinaAndringar(p); }
   else if (avvisad) { fl.className = 'gflagga rod'; fl.textContent = '✗ Claude kunde inte läsa kvittot. Fyll i fälten eller makulera. ' + (p.kommentar || ''); }
   else if (p.dubblett) { fl.className = 'gflagga'; fl.textContent = '! Möjlig dubblett av ' + p.dubblett.vernr + ' (' + (p.dubblett.saljare || '') + ', ' + p.dubblett.status.toLowerCase() + '). Samma datum, belopp och valuta.'; }
-  else if (p.kontrollera) { fl.className = 'gflagga'; fl.textContent = '! Att kontrollera: ' + p.kontrollera; }
+  else if (p.kontrollera) { fl.className = 'gflagga'; fl.textContent = '! Att kontrollera: ' + p.kontrollera + dinaAndringar(p); }
+  else if (dinaAndringar(p)) { fl.className = 'gflagga gron'; fl.textContent = '✓ Claude har kontrollerat dina ändringar' + dinaAndringar(p); }
   else { fl.className = 'gflagga gron'; fl.textContent = '✓ Inget att kontrollera enligt Claude'; }
 
   // Knappar: vid dubblett är "Makulera den här" förvalt
