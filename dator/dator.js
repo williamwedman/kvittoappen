@@ -1,6 +1,8 @@
 /*
   Kvittoappen – dator.js (datorsidan)
-  VERSION 5.08
+  VERSION 5.09
+  5.09 – Kvitton som läses in medan granskningen pågår läggs sist i högen (varje minut och när högen
+         tar slut), och "Kvitto X av Y" räknas upp.
   5.08 – Varje fil får ett id (filId) som följer med vid Försök igen, så att servern aldrig läser in
          samma fil två gånger. Kräver Kod.gs 5.07.
   5.07 – Granskning med Claude: kvitton med anmärkning (inte grönmarkerade), avvisade kvitton och kvitton där
@@ -33,7 +35,7 @@
          Senaste anpassar antalet rader efter fönstret, bläddras med pilar och uppdateras varje minut.
          Bildvisare för bilder och pdf. Samma inloggning som telefonappen.
 */
-const VERSION = '5.08';
+const VERSION = '5.09';
 const KLIENT_ID = '127262526640-mlal4lu7kesl6s76gkn2s9gu7qaer6bl.apps.googleusercontent.com';
 const SKRIPT_URL = 'https://script.google.com/macros/s/AKfycbyZNlcF9J7XRwk_ZH0QjkWCPD9FxYDb75tBj2tVSA2zVFTFBg6I_riFdYPVtStg3-Nigg/exec';
 const MAX_SIDA = 2000;   // längsta sida i pixlar på bilder som skickas
@@ -609,6 +611,32 @@ function stangGranskning() {
 }
 
 function aktuell() { return G.poster[G.i]; }
+const RAKNING = () => 'Kvitto ' + Math.min(G.i + 1, G.totalt) + ' av ' + G.totalt;
+
+// ---------- Nya kvitton under granskningen ----------
+// Kvitton som läses in medan granskningen pågår läggs sist i högen (varje minut och när högen tar slut).
+let fyllPaPagar = false;
+async function fyllPa() {
+  if (fyllPaPagar || !granskaSyns() || !G.sess) return;
+  fyllPaPagar = true;
+  try {
+    const r = await anropa({ action: 'granska', nyckel: lagra.get('nyckel') });
+    if (!r.ok || !granskaSyns()) return;
+    const finns = new Set(G.poster.map(p => p.vernr));
+    const nya = (r.poster || []).filter(p => !finns.has(p.vernr));
+    if (!nya.length) return;
+    const varKlar = G.i >= G.poster.length;
+    G.poster.push(...nya);
+    G.totalt += nya.length;
+    if (r.projekt) G.projekt = r.projekt;
+    if (varKlar) visaPost();
+    else $('gRakning').textContent = RAKNING();
+  } catch (e) { /* försök igen vid nästa tillfälle */ } finally {
+    fyllPaPagar = false;
+  }
+}
+setInterval(fyllPa, 60000);
+
 
 function visaPost() {
   const p = aktuell();
@@ -1072,6 +1100,7 @@ function nasta() {
 }
 
 function visaKlar() {
+  fyllPa();
   $('gRakning').textContent = '';
   $('gYta').classList.add('dold');
   $('gKlar').classList.remove('dold');
