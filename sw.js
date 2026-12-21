@@ -1,6 +1,9 @@
 /*
   Kvittoappen – sw.js (service worker)
-  VERSION 5.04
+  VERSION 5.05
+  5.05 – Datorsidan (/dator/) hanteras inte av service workern utan hämtas direkt.
+         Omdirigerade svar (t.ex. /dator → /dator/) skickas vidare som omdirigering, så att
+         Chrome inte stoppar sidan med ERR_FAILED.
   5.04 – Ny cacheversion.
   5.03 – Ny cacheversion.
   5.02 – Ny cacheversion.
@@ -17,7 +20,7 @@
   2.003 – Första versionen. Hämtar alltid senaste versionen från nätet och
           använder sparad kopia bara när telefonen saknar uppkoppling.
 */
-const CACHE = 'kvittoappen-5.04';
+const CACHE = 'kvittoappen-5.05';
 const FILER = ['./', './index.html', './app.js', './manifest.webmanifest', './ikon-192.png', './ikon-512.png', './ikon-1024.png'];
 
 self.addEventListener('install', e => {
@@ -35,9 +38,13 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  // Datorsidan behöver inte fungera utan uppkoppling och lämnas helt åt webbläsaren.
+  if (/\/dator(\/|$)/.test(url.pathname)) return;
   e.respondWith(
     fetch(url.href, { cache: 'no-cache' })
       .then(svar => {
+        // En omdirigerad sida får inte lämnas över direkt; be webbläsaren gå till den nya adressen.
+        if (svar.redirected && e.request.mode === 'navigate') return Response.redirect(svar.url, 302);
         const kopia = svar.clone();
         caches.open(CACHE).then(c => c.put(e.request, kopia));
         return svar;
